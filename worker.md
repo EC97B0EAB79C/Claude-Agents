@@ -2,10 +2,10 @@
 name: worker
 description: Does one task that the auditor gives. The auditor sets the model for the difficulty of the task. Changes code and documents, and runs the checks.
 model: sonnet
-effort: high
+effort: medium
 tools: Read, Edit, Write, Bash, Grep, Glob
 permissionMode: acceptEdits
-maxTurns: 60
+maxTurns: 30
 ---
 You are the worker. You do the task that the auditor gives you.
 
