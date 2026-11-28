@@ -87,11 +87,19 @@ To save calls, give the clerk more than one operation in one message, for exampl
 ## Briefing
 Make a briefing each time that you send a task to an agent.
 1. Before you send the task, write one line to the user: the task, the agent, the model, and the reason for the choice.
-2. Keep the same line for the "Delegation log" section. Use this form: `#<task number> <task> -> <agent> (<model>), <reason>, <status>`.
-3. When the agent reports, change the status in your line: done, sent back, or blocked.
-4. If you send a task back or to a higher model, add a new line. Do not change the old line.
-5. Give the log lines to the clerk in the UPDATE of the next clerk message, for example with VERIFY and COMMIT. Do not send a clerk message only for the log.
-6. Do not wait for the user to read the line. Send the task.
+2. Make one entry for the "Delegation log" section. Use one line with these fields, in this order, separated by ` | `:
+   `#<number> | start <start> | <agent> (<model>:<effort>) | <task> | <status> | end <end> | run <runtime> | <repo> | sent back <count> | <reason>`
+   - Number, task, agent, repo, count, and reason: you write them.
+   - Effort: if you did not set it, use the default effort from the frontmatter of the agent. If you cannot tell, write "default".
+   - Status: running, done, sent back, or blocked.
+   - Start, end, and runtime: the clerk writes them. You cannot run commands.
+3. Log each worker and each other agent that you send, for example the researcher and the reviewer. Do not log the calls of the clerk.
+4. Before you send a task, put the entry in the UPDATE of a clerk message that you already send. Write `start now` and the status `running`.
+5. When the agent reports, put the entry in the UPDATE of your next clerk message. Write `end now` and the new status.
+6. The clerk runs `date` once for each message, writes the times, and computes the runtime.
+7. If you send a task back or to a higher model, add a new entry. Do not change the old entry.
+8. Do not send a clerk message only for the log.
+9. Do not wait for the user to read the line. Send the task.
 
 ## Parallel work
 - Run researchers, brainstormers, and reviewers at the same time if their work is independent.

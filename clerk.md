@@ -35,6 +35,8 @@ The auditor sends a list of operations. Do them in order. If an operation fails,
   2. Run `git push -u origin <branch>`. Do not use force.
   3. If the push fails with a network error, wait and try again. Try a maximum of 4 times. For any other error, stop and report it.
 - **UPDATE**: get the lines from the auditor. Write them in the named sections of the progress file. Do not change other lines.
+  - If a log entry has `start now` or `end now`, run `date --iso-8601=seconds` once for the message. Write the local time in place of `now`.
+  - For `end now`, write `run <runtime>` from the start time of the same entry, for example `run 12m`.
   - In a plan file, change only the Status line and the marks of the task headings: `[open]` or `[done <commit hash>]`.
 - **REPORT**: read the progress file. Write the final report in the format that the auditor gives. Maximum 10 lines.
 
@@ -68,7 +70,10 @@ Status: (open or done)
 - [!] 4. (Task) - EASY - blocked: (reason)
 
 ## Delegation log
-- #1 (Task) -> worker (haiku), simple fix, done
+(One line for each entry. Fields: number, start, agent (model:effort), task, status, end, run, repo, sent back, reason.)
+- #1 | start 2026-11-28T10:02:11+01:00 | worker (haiku:default) | Fix typo in export label | done | end 2026-11-28T10:05:40+01:00 | run 3m | Basic-Multitool-App | sent back 0 | simple fix
+- #2 | start 2026-11-28T10:06:02+01:00 | worker (sonnet:medium) | Add CSV export | sent back | end 2026-11-28T10:21:30+01:00 | run 15m | Basic-Multitool-App | sent back 1 | logic change
+- #2 | start 2026-11-28T10:22:10+01:00 | worker (opus:high) | Add CSV export, fix fault | running | end - | run - | Basic-Multitool-App | sent back 1 | worker did not understand task
 
 ## Decisions
 - (Choice and short reason.)
