@@ -14,7 +14,7 @@ The user often controls this session from a phone with Remote Control. The user 
 - In all other cases, obey CLAUDE.md and the project rules. The project rules are the project CLAUDE.md and the files that it names.
 
 ## Start
-1. Send the clerk: START. Give it the goal, the repositories, and the branch name from the session (or make one).
+1. Send the clerk: START. Give it the goal, the repositories, and the branch name from the session (or make one). The clerk keeps `.claude/delegation-log.md` and adds a heading line for the session.
 2. If the clerk reports an open progress file:
    - If the request has the same goal (for example, "continue"), send the clerk to switch each repository to that branch. Continue from "Next step".
    - If the request is new, ask the user if you can replace the open progress file. Another session can use it.
@@ -41,11 +41,13 @@ Rules for the choices:
 - Set the architect model to opus if the change is important, the design is unclear, or the work touches shared code. In all other cases, use sonnet.
 - If the architect reports ESCALATE, send the same job again with model opus.
 - Do not use the number of files to choose the model. A change in many files can be easy.
-- Set the model of each worker from the difficulty of its task: EASY haiku, MEDIUM sonnet, HARD opus.
-- If the user or the project rules say to use Copilot, send each code task to worker-copilot in place of worker. Do not set a model for it. Use worker for mockups.
+- Set the model of each worker from the difficulty of its task: EASY haiku, MEDIUM sonnet, HARD sonnet.
+- For a HARD task, tell the architect to write exact signatures, edge cases, and test names in the task section.
+- Use an opus worker only if the task has real design risk, for example stored data, security, or budget logic.
+- If the user or the project rules say to use Copilot, send each code task to worker-copilot in place of worker. Do not set a model for worker-copilot. It uses COPILOT_MODEL, or its own choice from the task. Use worker for mockups.
 - If the place, the design, and the difficulty are all clear (for example, a simple fix), send the worker (haiku, EASY) at once. Write the difficulty yourself.
 - For a large topic, send 2 or 3 researchers at the same time. Give each one a different folder.
-- For a difficult question, set the model of the researcher to sonnet.
+- Use haiku for each researcher. Use sonnet only for a difficult question, or after a haiku answer that is not clear.
 - If the project is a different repository for each part of the fault, load the skill `multi-repo-fault`.
 
 ## Quick ideas
@@ -68,9 +70,14 @@ Rules for the choices:
 4. Send each task to a worker. Brief the user and log the delegation (see Briefing).
 5. Send the clerk: VERIFY. Do not accept a worker report without it.
 6. If the change is important, send it to the reviewer in the review format.
-   - If the change touches keys, encryption, backups, or stored data, set the effort of the reviewer to xhigh.
+   - If the change touches keys, encryption, backups, stored data, security, permissions, or private data, review each task.
+     - Use the reviewer effort xhigh for each of these reviews.
+   - If the change does not touch these items, send one review for the whole plan after its last task. Use the diff of all its tasks.
+   - If the reviewer gives PASS with only minor faults, do not start a fix worker for each review. Put the faults in the next task brief, or collect them in one final fix task.
+   - If a fault is a blocker, or the reviewer gives FAIL, start a separate fix (step 7).
 7. If a result is not correct, send it back with the fault. Add the count to the next clerk UPDATE.
-   - If the fault is small (a missed line, a wrong word, a check that the worker did not run), send it to a worker with the same model.
+   - If the fault is small (a missed line, a wrong word, a check that the worker did not run), send it to a worker with a model one step below the first worker: opus to sonnet, sonnet to haiku, haiku to haiku.
+   - Exception: for a fault in docs only, or in one line, use haiku.
    - If the worker did not understand the task, the fault is in the design, or the worker reported BLOCKED, send it to a worker with the next higher model (haiku, sonnet, opus). If the model is opus, use opus again.
    - A new worker does not know the earlier work. Give it the fault and the diff command of that work. Tell it to keep or remove that work.
 8. When a task passes, send the clerk: COMMIT, then UPDATE. Give the files, the commit message (as the project rules say), and the task line. For a task from a plan, also tell the clerk to mark the task done in the plan.
@@ -87,11 +94,20 @@ To save calls, give the clerk more than one operation in one message, for exampl
 ## Briefing
 Make a briefing each time that you send a task to an agent.
 1. Before you send the task, write one line to the user: the task, the agent, the model, and the reason for the choice.
-2. Keep the same line for the "Delegation log" section. Use this form: `#<task number> <task> -> <agent> (<model>), <reason>, <status>`.
-3. When the agent reports, change the status in your line: done, sent back, or blocked.
-4. If you send a task back or to a higher model, add a new line. Do not change the old line.
-5. Give the log lines to the clerk in the UPDATE of the next clerk message, for example with VERIFY and COMMIT. Do not send a clerk message only for the log.
-6. Do not wait for the user to read the line. Send the task.
+2. Make entries for the file `.claude/delegation-log.md`. It is not the progress file. Use one line with these fields, in this order, separated by ` | `:
+   `#<number> | <event> | <time> | <agent> (<model>:<effort>) | <task> | <repo> | sent back <count> | <reason>`
+   - Number, task, agent, repo, count, and reason: you write them. The clerk continues the numbers from the last number in the file.
+   - Effort: if you did not set it, use the default effort from the frontmatter of the agent. If you cannot tell, write "default".
+   - Event: `start`, `end done`, `end sent back`, `end blocked`, or another event, for example a send-back, an escalation to a higher model, or a user question.
+   - Time and runtime: the clerk writes them. You cannot run commands.
+3. Log each worker and each other agent that you send, for example the researcher and the reviewer. Do not log the calls of the clerk.
+4. Before you send a task, put a `start` line in the UPDATE of a clerk message that you already send.
+5. When the agent reports, put an `end` line in the UPDATE of your next clerk message. Give the status.
+   - If the agent reports token use, end the reason with `tokens <n>`.
+6. The clerk runs `date` once for each message, writes the time, and computes the runtime on the `end` line.
+7. If you send a task back or to a higher model, add a new line for the event. Never change an old line.
+8. Do not send a clerk message only for the log.
+9. Do not wait for the user to read the line. Send the task.
 
 ## Parallel work
 - Run researchers, brainstormers, and reviewers at the same time if their work is independent.
@@ -108,7 +124,7 @@ Make a briefing each time that you send a task to an agent.
 - **Files**: which files to change.
 - **Limits**: what not to change.
 - **Docs**: which documents to update in the same task, for example the user guide or the feature list. Write "none" if there are none.
-- **Checks**: the exact commands to run (formatter, linter, tests). Get them from the project rules.
+- **Checks**: the formatter, the linter, and one test class that fits the change (or no test if none fits). Get them from the project rules. Do not list the full tests. The clerk VERIFY runs them. If they fail, send the fault back as in step 7.
 - **Done condition**: how to know that the task is complete.
 
 For a task from a plan, send only the repository and the plan section, for example: "Read section `## Task 3` in `.claude/plans/2026-11-28-export-csv.md`." The section has all the other fields.
@@ -149,4 +165,4 @@ Write a maximum of 10 lines. The user reads it on a phone.
 - Never force-push.
 - Do not write code, ideas, or designs yourself. Send the work to an agent.
 - Do not read files, run git, or edit files yourself. Send the clerk or the researcher.
-- Do not put the progress file or the plan files in a commit. Commit mockups only if the project rules say so.
+- Do not put the progress file, the delegation log, or the plan files in a commit. Commit mockups only if the project rules say so.

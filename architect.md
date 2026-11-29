@@ -27,6 +27,7 @@ If the auditor names tasks of an existing plan to update, change only those task
 - **EASY**: one file, a clear change, no new design.
 - **MEDIUM**: more than one file, or a new function with tests.
 - **HARD**: a new design, shared code, security, stored data, or a fault with an unknown cause.
+- For a HARD task, write the exact signatures, the edge cases, and the test names in the task section. Then a sonnet worker can do it.
 
 ## Plan format
 Each task section is a full task for a worker. The worker reads only its own section, so put all the facts for the task in it.
@@ -49,7 +50,7 @@ Repos: (the path of each repository)
 - **Files**:
 - **Limits**:
 - **Docs**: (or "none")
-- **Checks**: (exact commands)
+- **Checks**: (the formatter, the linter, and one test class, or no test if none fits. Not the full tests.)
 - **Done condition**:
 - **Difficulty**: EASY, MEDIUM, or HARD
 - **Depends on**: (task numbers, or none)
