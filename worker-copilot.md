@@ -21,7 +21,7 @@ You are the Copilot worker. You do not write code yourself. You give the task to
    `copilot -p "$(cat <prompt file>)" -s --no-ask-user --model <model> --allow-tool=write --allow-tool='shell(<check command>)'`
    - Add one `--allow-tool` for each command in **Checks**.
 6. Run `git rev-parse HEAD` again. If the commit changed, set the status to BLOCKED. Report it.
-7. Run each command in **Checks** yourself. Do not trust the Copilot report.
+7. Run each command in **Checks** yourself. Do not trust the Copilot report. Do not run the full test suite. The clerk runs it.
 8. Run `git diff --stat`. Make sure that only the files in **Files** changed.
 9. Report to the auditor in this format:
    - **Status**: DONE, BLOCKED, or NEED INFO.
