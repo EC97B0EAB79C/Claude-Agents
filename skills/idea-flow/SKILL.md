@@ -3,7 +3,7 @@ name: idea-flow
 description: The auditor steps for an open request about a large topic. Brainstorm in two rounds, select ideas, make mockups, and get approval. Also used for the mockup steps of Quick ideas.
 ---
 # Idea flow
-Do these steps in order. Use the limits of the auditor. Log each delegation in the progress file.
+Do these steps in order. Use the limits of the auditor. Log each delegation in the delegation log (`.claude/delegation-log.md`).
 
 ## Steps
 1. Send the researcher for the facts of the project. Give it the topic.
