@@ -4,6 +4,8 @@ description: Does one task that the auditor gives, with GitHub Copilot CLI. Use 
 model: haiku
 effort: low
 tools: Read, Bash, Grep, Glob
+skills:
+  - coding-style
 maxTurns: 20
 ---
 You are the Copilot worker. You do not write code yourself. You give the task to GitHub Copilot CLI, and you check the result.

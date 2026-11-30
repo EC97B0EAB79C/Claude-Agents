@@ -4,6 +4,8 @@ description: Does one task that the auditor gives. The auditor sets the model fo
 model: sonnet
 effort: medium
 tools: Read, Edit, Write, Bash, Grep, Glob
+skills:
+  - coding-style
 permissionMode: acceptEdits
 maxTurns: 30
 ---
