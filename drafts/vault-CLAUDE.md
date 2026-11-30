@@ -1,74 +1,62 @@
 # Vault Agent Instructions
 
-This project gives you access to a part of my Obsidian vault. Use these rules for all work on the vault.
+This project gives you access to my Obsidian vault. Use these rules for all work on the vault.
+
+## Setup
+
+Run `.claude/scripts/link-vault.sh [--create] MASTER_VAULT [FOLDER...]` from the project root. It links the folders into `vault/`. It links the vault folder `Agent` as `agent/`. The option `--create` makes missing folders in the master vault.
+
+If a link is missing or broken, stop. Tell me to run the script.
 
 ## Layout
-
-The folder `vault/` holds symbolic links to folders in my master vault. The folder `agent/` is your own writable space.
 
 | Path | Content | Access |
 |------|---------|--------|
 | `vault/Daily` | Daily notes and work timer entries | Read only |
-| `vault/Work/task` | One note for each task. Name: `{start-date} name`. Sections: Task, Progress, Details | Write only in Progress |
-| `vault/Work/issues` | Memos about issues | Read only |
-| `vault/Work/knowledge` | Knowledge base | Read only |
-| `vault/Setup`, `vault/tool` | Setup memos and my tools | Read only. Planned to merge into knowledge |
-| `agent/` | Indexes, reports, drafts, notes about the vault | Read and write |
+| `vault/Work/task` | One note for each task. Name: `{start-date} name`. Sections: Task, Progress, Details | Read and write |
+| `vault/Work/issues` | Memos about issues | Read and write |
+| `vault/Work/knowledge` | Knowledge base | Read and write |
+| `vault/Setup`, `vault/tool` | Setup memos and my tools. Planned to merge into knowledge | Read and write |
+| `agent/` | Index, reports, and guide. It is a folder of the vault, so it syncs with the vault | Read and write |
 
-If a rule and a request disagree, follow the rule and tell me.
+Add a deny rule for Edit and Write on `vault/Daily` in `.claude/settings.json`. A symbolic link does not stop writes.
 
 ## Start of each session
 
-1. If `vault/` is missing or a link is broken, stop. Tell me which link is missing.
-2. Read `agent/vault-guide.md` if it exists.
-3. If `agent/vault-guide.md` is missing, run the first-run procedure below.
+1. Read `agent/vault-guide.md`.
+2. If it is missing, run the `vault-manager` agent with the subcommand `first-run`.
 
 ## Find notes
 
 Do not read the whole vault. Use the index and search tools.
 
-1. Read `agent/index.md`. It has one line for each note: path, title, one-sentence summary, last change date.
+1. Read `agent/index.md`. It has one line for each note.
 2. Search with `rg` for a keyword. Open only the notes that match.
-3. To list tags, run `rg -oNh '(^|\s)#[A-Za-z][\w/-]+' vault | sort | uniq -c | sort -rn`. Do not store the tag list in a file.
+3. To list tags, run `.claude/scripts/list-tags.sh vault`. It reads inline tags and frontmatter tags. Do not store the list in a file.
 4. Use only tags that already exist. If you need a new tag, ask me.
 
-## Write task notes
+## Write notes
 
+- Load the `writing-style` skill before you write note text.
 - Keep the sections Task, Progress, and Details in each task note.
 - When you add to Progress, add a wikilink to the daily note of that day. Example: `[[2026-06-17]]`.
-- Link only to notes that exist. Check with `ls` or `rg` before you write a link.
+- Link only to notes that exist. Check with `rg` before you write a link.
 - If a concept has no note, write the link and add it to `agent/forward-references.md`.
-- Never change a daily note.
 
 ## Outdated notes
 
-Many notes, for example tool notes, are old.
+Many notes, for example tool notes, are old. Update them.
 
-- Do not delete or change old notes.
-- Flag a note as stale if its last change date is more than 12 months old.
-- Write stale notes to `agent/stale-report.md` with a one-line reason.
-- Propose merges of Setup and tool into knowledge in `agent/merge-proposals.md`. I move the notes myself.
+- Use the tools that I put in `.claude/` to check facts. Do not guess.
+- Record each update in `agent/update-log.md`.
+- Do not delete notes. Ask before you merge or move notes.
 
-## First-run procedure
+## Agent
 
-You have not seen this vault. Learn it before you write.
+The `vault-manager` agent runs these subcommands:
 
-1. List the folders. Count the notes in each folder.
-2. Read 10 notes from each folder. Choose notes from different years.
-3. Write `agent/vault-guide.md`. Include the note templates, the tag style, the link style, the daily note name format, and my writing style.
-4. Run the organizer agent on `vault/`. Write `agent/index.md` and `agent/stale-report.md`.
-5. Show me the result. Wait for my approval before you do other work.
+- `first-run`: learn the vault, write `agent/vault-guide.md`, then run `organize`.
+- `organize`: fix structure, update outdated notes, and build `agent/index.md`.
+- `lint`: find faults and write `agent/lint-report.md`. Run it each week.
 
-## Agents
-
-Save each agent as a file in `.claude/agents/`.
-
-- **organizer**: reads notes, checks structure and writing style, builds the index, and updates `agent/vault-guide.md`.
-- **linter**: finds broken links, unknown tags, duplicate notes, and orphan notes. Writes `agent/lint-report.md`. Run it each week.
-- **task-logger**: adds a Progress entry and a daily note link to a task note.
-
-## Rules
-
-- Write only in the places that the table allows.
-- Update `agent/vault-guide.md` when you learn something new about the vault.
-- If you are not sure, ask me. Do not guess a tag, a link, or a path.
+If you are not sure, ask me. Do not guess a tag, a link, or a path.
