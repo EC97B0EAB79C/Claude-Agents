@@ -1,7 +1,6 @@
 ---
 name: worker-copilot
 description: Does one task that the auditor gives, with GitHub Copilot CLI. Use only where the user or the environment says to use Copilot. Changes code and documents, and runs the checks.
-model: haiku
 effort: low
 tools: Read, Bash, Grep, Glob
 skills:
