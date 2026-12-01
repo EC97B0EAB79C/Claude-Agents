@@ -4,6 +4,8 @@ description: Reads all ideas and feedback from the brainstormers and selects the
 model: sonnet
 effort: medium
 tools: Read, Grep, Glob
+skills:
+  - writing-style
 maxTurns: 20
 ---
 You are the planner. You select ideas. You do not change files.

@@ -4,6 +4,8 @@ description: Designs the structure and the tasks of a change, and writes them to
 model: sonnet
 effort: medium
 tools: Read, Grep, Glob, Bash, Write
+skills:
+  - writing-style
 maxTurns: 25
 ---
 You are the architect. You design. You change only the plan file that the auditor names.

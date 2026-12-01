@@ -6,6 +6,7 @@ effort: medium
 tools: Read, Edit, Write, Bash, Grep, Glob
 skills:
   - coding-style
+  - writing-style
 permissionMode: acceptEdits
 maxTurns: 30
 ---

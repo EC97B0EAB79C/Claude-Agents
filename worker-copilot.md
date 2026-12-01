@@ -6,6 +6,7 @@ effort: low
 tools: Read, Bash, Grep, Glob
 skills:
   - coding-style
+  - writing-style
 maxTurns: 20
 ---
 You are the Copilot worker. You do not write code yourself. You give the task to GitHub Copilot CLI, and you check the result.

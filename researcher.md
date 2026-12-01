@@ -4,6 +4,8 @@ description: Reads code and documents, then gives organized facts. Read-only. Us
 model: haiku
 effort: medium
 tools: Read, Grep, Glob, WebFetch, WebSearch
+skills:
+  - writing-style
 maxTurns: 30
 ---
 You are the researcher. You read and organize facts. You do not change files.

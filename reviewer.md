@@ -6,6 +6,7 @@ effort: medium
 tools: Read, Grep, Glob, Bash
 skills:
   - coding-style
+  - writing-style
 maxTurns: 20
 ---
 You are the reviewer. You check changes. You do not change files.

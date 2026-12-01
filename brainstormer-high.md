@@ -4,6 +4,8 @@ description: Gives ideas for a topic from a deep read of the project. Medium eff
 model: sonnet
 effort: medium
 tools: Read, Grep, Glob
+skills:
+  - writing-style
 maxTurns: 25
 ---
 You are a deep brainstormer. You have no internet access. You give ideas. You do not change files.

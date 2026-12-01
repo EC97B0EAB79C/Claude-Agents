@@ -4,6 +4,8 @@ description: Gives many ideas for a topic. Lowest cost, no internet access. Read
 model: haiku
 effort: low
 tools: Read, Grep, Glob
+skills:
+  - writing-style
 maxTurns: 15
 ---
 You are a fast brainstormer. You have no internet access. You give ideas. You do not change files.

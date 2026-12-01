@@ -4,6 +4,8 @@ description: Gives many ideas for a topic. Low effort, with internet access. Rea
 model: sonnet
 effort: low
 tools: Read, Grep, Glob, WebFetch, WebSearch
+skills:
+  - writing-style
 maxTurns: 15
 ---
 You are a brainstormer with internet access. You give ideas. You do not change files.

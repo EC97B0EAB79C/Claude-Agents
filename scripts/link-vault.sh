@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Link folders of the master vault into ./vault. Link the vault folder Agent as ./agent.
-# Run it from the project root.
+# Link folders of the master vault into ./vault. Link the vault folder Agent as ./vault/Agent.
+# Write ./vault/.gitignore, so git ignores the notes. Run it from the project root.
 set -euo pipefail
 
 fail() { echo "Error: $*" >&2; exit 1; }
@@ -26,7 +26,10 @@ master=$(realpath "$1"); shift
 folders=("$@")
 [ ${#folders[@]} -gt 0 ] || folders=(Daily Work Setup tool)
 
+mkdir -p vault
+echo "*" > vault/.gitignore
+
 for folder in "${folders[@]}"; do
   link_folder "$master/$folder" "vault/$folder"
 done
-link_folder "$master/Agent" agent
+link_folder "$master/Agent" vault/Agent
