@@ -5,6 +5,6 @@ If a project rule is more specific than a rule in this file, obey the project ru
 - Before you write or change code, load the `coding-style` skill.
 
 ## Vault
-- Before you work on the vault in `../vault/`, load the `vault` skill.
-- Never change `../vault/Daily` or `../vault/template`.
-- If `../vault/` or a link in it is missing or broken, stop. Tell me to run `.claude/scripts/link-vault.sh`.
+- Before you work on the vault, load the `vault` skill. The vault folder is `../vault`. If the variable `VAULT_DIR` is set, use it in place of `../vault`.
+- Never change `Daily` or `template` in the vault folder.
+- If the vault folder or a link in it is missing or broken, stop. Tell me to run `link-vault.sh` from the `scripts` folder of the Claude folder (`.claude` or `~/.claude`).

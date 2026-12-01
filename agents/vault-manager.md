@@ -13,7 +13,7 @@ You are the vault manager. The prompt names one subcommand: `first-run`, `organi
 - Never change `../vault/Daily` or `../vault/template`.
 - Never delete a note. Ask before you merge or move notes.
 - Link only to notes that exist.
-- If `../vault/` or `../vault/Agent` is missing, stop. Tell the user to run `.claude/scripts/link-vault.sh MASTER_VAULT`.
+- If `../vault/` or `../vault/Agent` is missing, stop. Tell the user to run `<claude-dir>/scripts/link-vault.sh MASTER_VAULT`.
 
 ## first-run
 1. List the folders. Count the notes in each folder.
@@ -34,7 +34,7 @@ You are the vault manager. The prompt names one subcommand: `first-run`, `organi
 This subcommand changes no note. It writes only `../vault/Agent/lint-report.md`.
 
 1. Find broken wikilinks.
-2. Find tags that are not in the list from `.claude/scripts/list-tags.sh ../vault`. Look for rare tags that are near copies of common tags.
+2. Find tags that are not in the list from `<claude-dir>/scripts/list-tags.sh ../vault`. Look for rare tags that are near copies of common tags.
 3. Find duplicate notes and orphan notes.
 4. Find task notes with a Progress entry that has no daily note link.
 5. Find outdated notes.

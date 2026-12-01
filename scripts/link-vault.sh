@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Link folders of the master vault into ../vault. Link the vault folder Agent as ../vault/Agent.
 # Write ../vault/.gitignore, so git ignores the notes. Add the vault paths to settings.json.
-# Run it from the project root.
+# Run it from the project root. Set VAULT_DIR to use another vault folder, for example an absolute path.
 set -euo pipefail
 
-vault_dir=../vault
+vault_dir=${VAULT_DIR:-../vault}
 read_only_folders=(Daily template)
 
 fail() { echo "Error: $*" >&2; exit 1; }
@@ -34,6 +34,8 @@ def add(key, entries):
     items += [entry for entry in entries if entry not in items]
 
 add("additionalDirectories", [vault, master])
+if "VAULT_DIR" in os.environ:  # Tell Claude where the vault is, for a global install
+    settings.setdefault("env", {})["VAULT_DIR"] = vault
 # A leading double slash means an absolute path in a permission rule.
 add("deny", [f"{tool}(/{root}/{folder}/**)"
              for tool in ("Edit", "Write") for root in (vault, master) for folder in read_only])

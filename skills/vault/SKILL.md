@@ -5,9 +5,11 @@ description: Rules for work on the Obsidian vault in `../vault/`. Load it before
 # Vault
 This project gives you access to my Obsidian vault. Use these rules for all work on the vault.
 
+The vault folder is `../vault`. If the variable `VAULT_DIR` is set, use it in place of `../vault` in all paths. `<claude-dir>` is `.claude` in a project, or `~/.claude` for a global install.
+
 ## Setup
 
-Run `.claude/scripts/link-vault.sh [--create] MASTER_VAULT [FOLDER...]` from the project root. The default folders are `Daily Work template`. The script does these tasks:
+Run `<claude-dir>/scripts/link-vault.sh [--create] MASTER_VAULT [FOLDER...]` from the project root. The default folders are `Daily Work template`. The script does these tasks:
 
 - It links the folders into `../vault/`, and links the vault folder `Agent` as `../vault/Agent`.
 - It writes `../vault/.gitignore`, so git ignores all notes.
@@ -39,7 +41,7 @@ Do not read the whole vault. Use the index and search tools.
 
 1. Read `../vault/Agent/index.md`. It has one line for each note.
 2. Search with `rg -L --no-ignore` for a keyword. The file `../vault/.gitignore` hides all notes from a plain `rg`. Open only the notes that match.
-3. To list tags, run `.claude/scripts/list-tags.sh ../vault`. It reads inline tags and frontmatter tags. Do not store the list in a file.
+3. To list tags, run `<claude-dir>/scripts/list-tags.sh ../vault`. It reads inline tags and frontmatter tags. Do not store the list in a file.
 4. Use only tags that already exist. If you need a new tag, ask me.
 
 ## Write notes
