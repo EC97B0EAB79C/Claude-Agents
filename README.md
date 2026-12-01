@@ -40,7 +40,7 @@ flowchart TD
     skills -.-> worker
 
     vaultManager["vault-manager<br/>first-run, organize, lint"]
-    vault[("Obsidian vault<br/>linked into vault/")]
+    vault[("Obsidian vault<br/>linked into ../vault/")]
     vaultManager <--> vault
 ```
 
@@ -69,4 +69,4 @@ The `vault-manager` agent keeps an Obsidian vault in order. It has three subcomm
 1. Run `.claude/scripts/link-vault.sh [--create] MASTER_VAULT` from the project root.
 2. Ask `vault-manager` to run `first-run`.
 
-The script links the vault folders into `vault/`. It also writes `vault/.gitignore`, so git ignores all notes.
+The script links the vault folders into `../vault/`. It writes `../vault/.gitignore`, so git ignores all notes. It also adds the vault paths and the read-only rules to `settings.json`.

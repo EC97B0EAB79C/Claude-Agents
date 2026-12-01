@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
-# Link folders of the master vault into ./vault. Link the vault folder Agent as ./vault/Agent.
-# Write ./vault/.gitignore, so git ignores the notes. Run it from the project root.
+# Link folders of the master vault into ../vault. Link the vault folder Agent as ../vault/Agent.
+# Write ../vault/.gitignore, so git ignores the notes. Add the vault paths to settings.json.
+# Run it from the project root.
 set -euo pipefail
+
+vault_dir=../vault
+read_only_folders=(Daily template)
 
 fail() { echo "Error: $*" >&2; exit 1; }
 
@@ -17,6 +21,26 @@ link_folder() {
   echo "linked $link -> $target"
 }
 
+# Give file tools access to the vault. Deny edits of the read-only folders, in the link and in the master.
+update_settings() {
+  python3 - "$(dirname "$0")/../settings.json" "$master" "$(realpath "$vault_dir")" "${read_only_folders[@]}" <<'PYTHON'
+import json, os, sys
+path, master, vault, *read_only = sys.argv[1:]
+settings = json.load(open(path)) if os.path.exists(path) else {}
+permissions = settings.setdefault("permissions", {})
+
+def add(key, entries):
+    items = permissions.setdefault(key, [])
+    items += [entry for entry in entries if entry not in items]
+
+add("additionalDirectories", [vault, master])
+# A leading double slash means an absolute path in a permission rule.
+add("deny", [f"{tool}(/{root}/{folder}/**)"
+             for tool in ("Edit", "Write") for root in (vault, master) for folder in read_only])
+open(path, "w").write(json.dumps(settings, indent=2) + "\n")
+PYTHON
+}
+
 create_missing=false
 if [ "${1:-}" = "--create" ]; then create_missing=true; shift; fi
 [ $# -ge 1 ] || fail "usage: link-vault.sh [--create] MASTER_VAULT [FOLDER...]"
@@ -24,12 +48,13 @@ if [ "${1:-}" = "--create" ]; then create_missing=true; shift; fi
 master=$(realpath "$1"); shift
 [ -d "$master" ] || fail "vault not found: $master"
 folders=("$@")
-[ ${#folders[@]} -gt 0 ] || folders=(Daily Work Setup tool)
+[ ${#folders[@]} -gt 0 ] || folders=(Daily Work template)
 
-mkdir -p vault
-echo "*" > vault/.gitignore
+mkdir -p "$vault_dir"
+echo "*" > "$vault_dir/.gitignore"
 
 for folder in "${folders[@]}"; do
-  link_folder "$master/$folder" "vault/$folder"
+  link_folder "$master/$folder" "$vault_dir/$folder"
 done
-link_folder "$master/Agent" vault/Agent
+link_folder "$master/Agent" "$vault_dir/Agent"
+update_settings
