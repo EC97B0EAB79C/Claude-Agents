@@ -48,7 +48,7 @@ Do not read the whole vault. Use the index and search tools.
 
 - Keep the sections Task, Progress, and Details in each task note.
 - When you add to Progress, add a wikilink to the daily note of that day. Example: `[[2026-06-17]]`.
-- Link only to notes that exist. Check with `rg` before you write a link.
+- Link only to notes that exist. Check with `rg -L --no-ignore` before you write a link.
 - If a concept has no note, write the link and add it to `../vault/Agent/forward-references.md`.
 
 ## Outdated notes
