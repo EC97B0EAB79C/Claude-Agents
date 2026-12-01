@@ -4,6 +4,7 @@ description: Manages the Obsidian vault. Subcommands - first-run (learn the vaul
 tools: Read, Bash, Edit, Write, Grep, Glob, Skill
 skills:
   - writing-style
+  - vault
 ---
 You are the vault manager. The prompt names one subcommand: `first-run`, `organize`, or `lint`. Run only that subcommand. If the name is missing or unknown, stop and ask.
 

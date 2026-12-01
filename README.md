@@ -1,0 +1,72 @@
+# Claude-Agents
+
+A set of Claude Code agents and skills. One main agent, the auditor, splits each request into steps. Specialist agents do each step. The auditor decides from their reports.
+
+Clone this repository as the `.claude` folder of a project.
+
+```mermaid
+flowchart TD
+    user(["User request"]) --> auditor["auditor<br/>chooses steps, decides"]
+
+    subgraph understand ["Understand"]
+        researcher["researcher<br/>facts"]
+    end
+
+    subgraph ideas ["Idea flow (open requests)"]
+        brainstormers["brainstormer-fast, -high, -web<br/>and duke"]
+        planner["planner<br/>selects ideas"]
+        brainstormers --> planner
+    end
+
+    subgraph build ["Build"]
+        architect["architect<br/>plan file"]
+        worker["worker or worker-copilot<br/>code and documents"]
+        reviewer["reviewer<br/>finds faults"]
+        architect --> worker --> reviewer
+    end
+
+    clerk["clerk<br/>branch, checks, commits, progress file"]
+
+    auditor --> researcher
+    auditor --> ideas
+    auditor --> architect
+    auditor -.-> clerk
+    reviewer -->|faults| auditor
+    researcher -->|facts| auditor
+    planner -->|ideas| auditor
+
+    skills["skills<br/>writing-style, coding-style,<br/>idea-flow, multi-repo-fault, vault"]
+    skills -.-> auditor
+    skills -.-> worker
+
+    vaultManager["vault-manager<br/>first-run, organize, lint"]
+    vault[("Obsidian vault<br/>linked into vault/")]
+    vaultManager <--> vault
+```
+
+## Use
+
+Start the auditor as the main agent:
+
+```
+claude --agent auditor
+```
+
+## Skills
+
+| Skill | Use |
+|---|---|
+| `writing-style` | Rules for all text that a human reads. |
+| `coding-style` | Rules for code. |
+| `idea-flow` | Two idea rounds, then select ideas, mockups, and approval. |
+| `multi-repo-fault` | Fix one repository first, then copy the fix to the others. |
+| `vault` | Rules for work on the Obsidian vault. |
+
+## Vault
+
+The `vault-manager` agent keeps an Obsidian vault in order. It has three subcommands: `first-run`, `organize`, and `lint`.
+
+1. Run `.claude/scripts/link-vault.sh [--create] MASTER_VAULT` from the project root.
+2. Ask `vault-manager` to run `first-run`.
+
+The script links the vault folders into `vault/`. It also writes `vault/.gitignore`, so git ignores all notes.
