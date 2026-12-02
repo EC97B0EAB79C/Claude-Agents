@@ -107,6 +107,7 @@ Make a briefing each time that you send a task to an agent.
 4. Before you send a task, put a `start` line in the UPDATE of a clerk message that you already send.
 5. When the agent reports, put an `end` line in the UPDATE of your next clerk message. Give the status.
    - If the agent reports token use, end the reason with `tokens <n>`.
+   - If the agent reports researchers, end the reason with `researchers <n>`.
 6. The clerk runs `date` once for each message, writes the time, and computes the runtime on the `end` line.
 7. If you send a task back or to a higher model, add a new line for the event. Never change an old line.
 8. Do not send a clerk message only for the log.
