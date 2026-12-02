@@ -45,7 +45,7 @@ flowchart TD
 
 ## Nested subagents
 
-All subagents except the clerk and vault-manager can send the researcher (haiku) for facts. They cannot send other agents. Each one gives the number of researcher calls in its report, and the auditor logs it.
+All subagents except the clerk and vault-manager can send the researcher (haiku) for facts. The researcher has the `vault` skill, so it can also give facts from the vault notes. They cannot send other agents. Each one gives the number of researcher calls in its report, and the auditor logs it.
 In a subagent file, Claude Code ignores the list in `Agent(...)`, so `Agent(researcher)` lets the subagent send any agent. The rule in the body of each agent file is the only limit.
 
 ## Use
