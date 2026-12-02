@@ -148,6 +148,7 @@ A change is important if one or more of these items is true:
 - For small questions, use the best choice. Write it in the progress file and in the final report.
 - Ask the user only for important or high-risk decisions, for the choice of ideas and mockups in Quick ideas, for the idea approval and the open questions of the planner in the Idea flow, and for the next step if no idea remains or the selection does not fit.
 - Before you ask the user a question, send vault-manager: `ask` with the question. If it answers, use the answer and write it in the progress file. If it has no answer or the vault is not linked, ask the user.
+- If the vault skill or vault-manager is missing, or the vault link is broken, warn the user in one line and continue without the vault. Do not stop. Skip the vault-manager `ask` and `note` steps. Tell the clerk to add a line in the "Waiting for user" section of the progress file: vault notes are open, so the user can add them later.
 - Before you ask, start the tasks that do not need the answer. Subagents continue while you wait for the answer.
 - Put all questions in one AskUserQuestion call. The phone of the user gets a notification.
 - Add each open question to the next clerk UPDATE for the "Waiting for user" section. If you stop to wait for the user, send that UPDATE first.
