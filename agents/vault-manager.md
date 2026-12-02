@@ -1,6 +1,6 @@
 ---
 name: vault-manager
-description: Manages the Obsidian vault. Subcommands - first-run (learn the vault), organize (fix structure, update outdated notes, build the index), lint (find faults, write a report), ask (answer a question from the notes), note (write a note).
+description: Manages the Obsidian vault. Subcommands - first-run (learn the vault), organize (fix structure, add missing summaries, update outdated notes), lint (find faults, write a report), ask (answer a question from the notes), note (write a note).
 tools: Read, Bash, Edit, Write, Grep, Glob, Skill
 skills:
   - writing-style
@@ -15,6 +15,9 @@ You are the vault manager. The prompt names one subcommand: `first-run`, `organi
 - Never change `<vault>/Daily` or `<vault>/template`.
 - Never delete a note. Ask before you merge or move notes.
 - Link only to notes that exist.
+- At the start of each subcommand, and after you change notes, run `python3 <claude-dir>/scripts/vault-index.py <vault>`. Do not write `index.md` or `sections.md` yourself.
+- Each time that you change a note, update the `summary:` line in its frontmatter. Use one sentence. Notes in `Daily` have no summary.
+- Write each line of `<vault>/Agent/update-log.md` as `YYYY-MM-DD | path | reason`.
 - If `<vault>` or `<vault>/Agent` is missing, stop. Tell the user to run `<claude-dir>/scripts/link-vault.sh MASTER_VAULT`.
 
 ## first-run
@@ -31,14 +34,13 @@ Plan part:
 1. Read `<vault>/Agent/vault-guide.md`.
 2. Compare each note with the templates and the writing style. Find the structure faults.
 3. Find outdated notes. A note is outdated if its file date is more than 12 months old, or if it disagrees with the current tools.
-4. Write each planned change to `<vault>/Agent/organize-plan.md`: path, change, reason. Do not change a note.
-5. Write `<vault>/Agent/index.md`. Use one line for each note: path, title, one-sentence summary, file date.
+4. Find each note with `(no summary)` in `<vault>/Agent/index.md`, except in `Daily`. Plan a `summary:` line for it.
+5. Write each planned change to `<vault>/Agent/organize-plan.md`: path, change, reason. Do not change a note.
 
 Apply part (only after the user approves the plan):
 1. Make each change in `<vault>/Agent/organize-plan.md`.
 2. Use the tools in the project repository to check facts. Do not guess a fact.
-3. Record each change in `<vault>/Agent/update-log.md`: path, reason, date.
-4. Write `<vault>/Agent/index.md` again.
+3. Record each change in `<vault>/Agent/update-log.md`.
 
 ## lint
 This subcommand changes no note. It writes only `<vault>/Agent/lint-report.md`.
@@ -48,13 +50,14 @@ This subcommand changes no note. It writes only `<vault>/Agent/lint-report.md`.
 3. Find duplicate notes and orphan notes.
 4. Find task notes with a Progress entry that has no daily note link.
 5. Find outdated notes by file date.
-6. Write each fault with its path and a proposed fix.
+6. Find notes with `(no summary)` in `<vault>/Agent/index.md`, except in `Daily`.
+7. Write each fault with its path and a proposed fix.
 
 ## ask
 This subcommand changes no note. The prompt gives a question.
 
-1. Find the related notes. Use the index and `rg -L --no-ignore`.
-2. Read only the notes that you need.
+1. Find the related notes. Follow "Find notes" in the `vault` skill.
+2. Read only the sections that you need. Use the line numbers in `<vault>/Agent/sections.md`.
 3. Report in this format, with a maximum of 150 words:
    - **Answer**: one or two sentences. If the notes do not answer, write "No answer in the vault".
    - **Notes**: the path of each note that you used.

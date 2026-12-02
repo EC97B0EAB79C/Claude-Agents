@@ -78,3 +78,9 @@ The `vault-manager` agent keeps an Obsidian vault in order. It has five subcomma
 2. Ask `vault-manager` to run `first-run`.
 
 The script links the vault folders into `../vault/`. To use another folder, for example in a global `~/.claude` install, set `VAULT_DIR` to an absolute path. It writes `../vault/.gitignore`, so git ignores all notes. It also adds the vault paths and the read-only rules to `settings.json`.
+
+`.claude/scripts/vault-index.py ../vault` keeps the vault index current without an LLM:
+
+- `Agent/index.md`: one line for each note, with the `summary:` from its frontmatter. Agents search it with `rg` and do not read all of it.
+- `Agent/sections.md`: one line for each H2 heading, with its line numbers. Agents read only the section that they need.
+- `Agent/update-log.md`: the entries of earlier days become one line for each date and note.

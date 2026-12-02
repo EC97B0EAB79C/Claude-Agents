@@ -26,7 +26,7 @@ The option `--create` makes missing folders in the master vault.
 | `../vault/Work/issues` | Memos about issues | Read and write |
 | `../vault/Work/knowledge` | Knowledge base. It has the folders `setup` and `tool` | Read and write |
 | `../vault/template` | Note templates | Read only |
-| `../vault/Agent` | Index, reports, and guide. It is a folder of the vault, so it syncs with the vault | Read and write |
+| `../vault/Agent` | Index, section list, reports, and guide. It is a folder of the vault, so it syncs with the vault | Read and write |
 
 The link script adds deny rules for Daily and template to `settings.json`. A symbolic link does not stop writes.
 
@@ -34,15 +34,20 @@ The link script adds deny rules for Daily and template to `settings.json`. A sym
 
 1. Read `../vault/Agent/vault-guide.md`.
 2. If it is missing, run the `vault-manager` agent with the subcommand `first-run`.
+3. If you have Bash, run `python3 <claude-dir>/scripts/vault-index.py ../vault`. It does these tasks without an LLM:
+   - It writes `../vault/Agent/index.md`: one line for each note, `path | summary | tags | file date`.
+   - It writes `../vault/Agent/sections.md`: one line for each H2 heading, `path:first-last ## heading`.
+   - It joins the update-log entries of earlier days into one line for each date and note.
 
 ## Find notes
 
 Do not read the whole vault. Use the index and search tools. Do this before you ask me a question.
 
-1. Read `../vault/Agent/index.md`. It has one line for each note.
-2. Search with `rg -L --no-ignore` for a keyword. The file `../vault/.gitignore` hides all notes from a plain `rg`. Open only the notes that match.
-3. To list tags, run `<claude-dir>/scripts/list-tags.sh ../vault`. It reads inline tags and frontmatter tags. Do not store the list in a file.
-4. Use only tags that already exist. If you need a new tag, ask me.
+1. Search the index for a keyword: `rg -i --no-ignore KEYWORD ../vault/Agent/index.md`. Do not read the whole index.
+2. If the index does not help, search the notes with `rg -L --no-ignore`. The file `../vault/.gitignore` hides all notes from a plain `rg`.
+3. Find the section that you need: `rg -i --no-ignore NOTE-NAME ../vault/Agent/sections.md`. Read only those lines of the note, with the line numbers from `sections.md`. Read the whole note only if it has no sections.
+4. To list tags, run `<claude-dir>/scripts/list-tags.sh ../vault`. It reads inline tags and frontmatter tags. Do not store the list in a file.
+5. Use only tags that already exist. If you need a new tag, ask me.
 
 ## Write notes
 
@@ -61,6 +66,8 @@ Rules for automatic notes:
 
 Rules for all notes:
 
+- Each note has a `summary:` line in its frontmatter: one sentence about the content. Each time that you change a note, update its summary. If the note has no summary, add one. Notes in `Daily` are read only, so they have no summary.
+
 - Keep the sections Task, Progress, and Details in each task note.
 - When you add to Progress, add a wikilink to the daily note of that day. Example: `[[2026-06-17]]`.
 - Link only to notes that exist. Check with `rg -L --no-ignore` before you write a link.
@@ -71,7 +78,7 @@ Rules for all notes:
 Many notes, for example tool notes, are old. Update them.
 
 - Use the tools in the project repository to check facts. Do not guess.
-- Record each update in `../vault/Agent/update-log.md`.
+- Record each update in `../vault/Agent/update-log.md`. Use one line for each update: `YYYY-MM-DD | path | reason`.
 - Do not delete notes. Ask before you merge or move notes.
 
 ## Vault manager agent
@@ -79,7 +86,7 @@ Many notes, for example tool notes, are old. Update them.
 The `vault-manager` agent runs these subcommands:
 
 - `first-run`: learn the vault, write `../vault/Agent/vault-guide.md`, then run `organize`.
-- `organize`: fix structure, update outdated notes, and build `../vault/Agent/index.md`.
+- `organize`: fix structure, add missing summaries, and update outdated notes.
 - `lint`: find faults and write `../vault/Agent/lint-report.md`. Run it each week.
 - `ask`: answer a question from the notes. It changes no note.
 - `note`: write or update a note from a task result, a solved issue, or a fact.
