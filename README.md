@@ -6,27 +6,27 @@ Clone this repository as the `.claude` folder of a project.
 
 ```mermaid
 flowchart TD
-    user(["User request"]) --> auditor["auditor<br/>chooses steps and decides"]
+    user(["User request"]) --> auditor["<b>auditor</b><br/>chooses steps and decides"]
 
     subgraph understand ["Understand"]
-        researcher["researcher<br/>finds facts"]
+        researcher["<b>researcher</b><br/>finds facts"]
     end
 
     subgraph ideas ["Idea flow (open requests)"]
-        brainstormers["brainstormer-fast, -high, -web, duke<br/>give ideas"]
-        planner["planner<br/>selects ideas"]
+        brainstormers["<b>brainstormer-fast, -high, -web, duke</b><br/>give ideas"]
+        planner["<b>planner</b><br/>selects ideas"]
         brainstormers -->|ideas| planner
     end
 
     subgraph build ["Build"]
-        architect["architect<br/>writes the plan"]
-        worker["worker, worker-copilot<br/>change code and documents"]
-        reviewer["reviewer<br/>finds faults"]
+        architect["<b>architect</b><br/>writes the plan"]
+        worker["<b>worker, worker-copilot</b><br/>change code and documents"]
+        reviewer["<b>reviewer</b><br/>finds faults"]
         architect -->|tasks| worker -->|diff| reviewer
     end
 
-    clerk["clerk<br/>runs checks, commits, keeps the progress file"]
-    vaultManager["vault-manager<br/>reads and writes notes"]
+    clerk["<b>clerk</b><br/>runs checks, commits, keeps the progress file"]
+    vaultManager["<b>vault-manager</b><br/>reads and writes notes"]
     vault[("Obsidian vault<br/>../vault/")]
 
     auditor -->|question| researcher
