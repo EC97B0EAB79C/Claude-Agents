@@ -6,45 +6,41 @@ Clone this repository as the `.claude` folder of a project.
 
 ```mermaid
 flowchart TD
-    user(["User request"]) --> auditor["auditor<br/>chooses steps, decides"]
+    user(["User request"]) --> auditor["auditor<br/>chooses steps and decides"]
 
     subgraph understand ["Understand"]
-        researcher["researcher<br/>facts"]
+        researcher["researcher<br/>finds facts"]
     end
 
     subgraph ideas ["Idea flow (open requests)"]
-        brainstormers["brainstormer-fast, -high, -web<br/>and duke"]
+        brainstormers["brainstormer-fast, -high, -web, duke<br/>give ideas"]
         planner["planner<br/>selects ideas"]
-        brainstormers --> planner
+        brainstormers -->|ideas| planner
     end
 
     subgraph build ["Build"]
-        architect["architect<br/>plan file"]
-        worker["worker or worker-copilot<br/>code and documents"]
+        architect["architect<br/>writes the plan"]
+        worker["worker, worker-copilot<br/>change code and documents"]
         reviewer["reviewer<br/>finds faults"]
-        architect --> worker --> reviewer
+        architect -->|tasks| worker -->|diff| reviewer
     end
 
-    clerk["clerk<br/>branch, checks, commits, progress file"]
+    clerk["clerk<br/>runs checks, commits, keeps the progress file"]
+    vaultManager["vault-manager<br/>reads and writes notes"]
+    vault[("Obsidian vault<br/>../vault/")]
 
-    auditor --> researcher
-    auditor --> ideas
-    auditor --> architect
-    auditor -.-> clerk
+    auditor -->|question| researcher
+    auditor -->|topic| ideas
+    auditor -->|goal| architect
+    auditor -.->|operations| clerk
     auditor -.->|ask, note| vaultManager
-    reviewer -->|faults| auditor
-    researcher -->|facts| auditor
-    build -.->|facts| researcher
-    ideas -.->|facts| researcher
-    planner -->|ideas| auditor
-
-    skills["skills<br/>writing-style, coding-style,<br/>idea-flow, multi-repo-fault, vault"]
-    skills -.-> auditor
-    skills -.-> worker
-
-    vaultManager["vault-manager<br/>first-run, organize, lint,<br/>ask, note"]
-    vault[("Obsidian vault<br/>linked into ../vault/")]
     vaultManager <--> vault
+
+    researcher -->|facts| auditor
+    planner -->|selected ideas| auditor
+    reviewer -->|faults| auditor
+    ideas -.->|question| researcher
+    build -.->|question| researcher
 ```
 
 ## Nested subagents
