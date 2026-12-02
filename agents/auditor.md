@@ -104,6 +104,7 @@ Make a briefing each time that you send a task to an agent.
    - Event: `start`, `end done`, `end sent back`, `end blocked`, or another event, for example a send-back, an escalation to a higher model, or a user question.
    - Time and runtime: the clerk writes them. You cannot run commands.
 3. Log each worker and each other agent that you send, for example the researcher and the reviewer. Do not log the calls of the clerk.
+   - If the architect reports researchers, write the number in the reason of its `end` line.
 4. Before you send a task, put a `start` line in the UPDATE of a clerk message that you already send.
 5. When the agent reports, put an `end` line in the UPDATE of your next clerk message. Give the status.
    - If the agent reports token use, end the reason with `tokens <n>`.

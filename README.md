@@ -23,6 +23,7 @@ flowchart TD
         worker["worker or worker-copilot<br/>code and documents"]
         reviewer["reviewer<br/>finds faults"]
         architect --> worker --> reviewer
+        architect -.->|search| researcher
     end
 
     clerk["clerk<br/>branch, checks, commits, progress file"]
@@ -44,6 +45,11 @@ flowchart TD
     vault[("Obsidian vault<br/>linked into ../vault/")]
     vaultManager <--> vault
 ```
+
+## Nested subagents
+
+Only the architect can send a subagent: the researcher, for large code searches. All other subagents have no `Agent` tool.
+In a subagent file, Claude Code ignores the list in `Agent(...)`. The architect body has the limit.
 
 ## Use
 
