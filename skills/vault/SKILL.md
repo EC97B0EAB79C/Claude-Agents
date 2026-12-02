@@ -37,7 +37,7 @@ The link script adds deny rules for Daily and template to `settings.json`. A sym
 
 ## Find notes
 
-Do not read the whole vault. Use the index and search tools.
+Do not read the whole vault. Use the index and search tools. Do this before you ask me a question.
 
 1. Read `../vault/Agent/index.md`. It has one line for each note.
 2. Search with `rg -L --no-ignore` for a keyword. The file `../vault/.gitignore` hides all notes from a plain `rg`. Open only the notes that match.
@@ -45,6 +45,21 @@ Do not read the whole vault. Use the index and search tools.
 4. Use only tags that already exist. If you need a new tag, ask me.
 
 ## Write notes
+
+Write a note without being asked in these cases:
+
+- You finish a task step. Add it to Progress of the task note.
+- You solve an issue. Write it in `../vault/Work/issues`.
+- You learn a fact that I will need again. Write it in `../vault/Work/knowledge`.
+
+Rules for automatic notes:
+
+- Search for an existing note first. Update it. Do not make a copy.
+- Do not write small facts or facts that you are not sure of.
+- Never write a secret in a note. Secrets are keys, passwords, and tokens.
+- After you write, tell me the note path in one line.
+
+Rules for all notes:
 
 - Keep the sections Task, Progress, and Details in each task note.
 - When you add to Progress, add a wikilink to the daily note of that day. Example: `[[2026-06-17]]`.
@@ -66,5 +81,7 @@ The `vault-manager` agent runs these subcommands:
 - `first-run`: learn the vault, write `../vault/Agent/vault-guide.md`, then run `organize`.
 - `organize`: fix structure, update outdated notes, and build `../vault/Agent/index.md`.
 - `lint`: find faults and write `../vault/Agent/lint-report.md`. Run it each week.
+- `ask`: answer a question from the notes. It changes no note.
+- `note`: write or update a note from a task result, a solved issue, or a fact.
 
 If you are not sure, ask me. Do not guess a tag, a link, or a path.

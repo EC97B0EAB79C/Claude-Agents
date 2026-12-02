@@ -31,6 +31,7 @@ flowchart TD
     auditor --> ideas
     auditor --> architect
     auditor -.-> clerk
+    auditor -.->|ask, note| vaultManager
     reviewer -->|faults| auditor
     researcher -->|facts| auditor
     planner -->|ideas| auditor
@@ -39,7 +40,7 @@ flowchart TD
     skills -.-> auditor
     skills -.-> worker
 
-    vaultManager["vault-manager<br/>first-run, organize, lint"]
+    vaultManager["vault-manager<br/>first-run, organize, lint,<br/>ask, note"]
     vault[("Obsidian vault<br/>linked into ../vault/")]
     vaultManager <--> vault
 ```
@@ -64,7 +65,7 @@ claude --agent auditor
 
 ## Vault
 
-The `vault-manager` agent keeps an Obsidian vault in order. It has three subcommands: `first-run`, `organize`, and `lint`.
+The `vault-manager` agent keeps an Obsidian vault in order. It has five subcommands: `first-run`, `organize`, `lint`, `ask`, and `note`.
 
 1. Run `.claude/scripts/link-vault.sh [--create] MASTER_VAULT` from the project root.
 2. Ask `vault-manager` to run `first-run`.
