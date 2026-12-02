@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Keep the Agent files of the vault current, without an LLM.
 
-Writes Agent/index.md (one line for each note) and Agent/sections.md (one line for each H2).
-Joins the update-log entries of earlier days: one line for each date and note.
-Usage: vault-index.py VAULT
+Runs only if the date in Agent/index.md is before today, or with --force.
+Writes Agent/index.md: the index date, then one line for each note.
+Moves the entries of earlier days from Agent/daily-log.md to Agent/update-log.md,
+with one line for each date and note.
+Usage: vault-index.py [--force] VAULT
 """
 
 import os
@@ -13,6 +15,7 @@ import time
 from pathlib import Path
 
 SKIPPED_FOLDERS = {"Agent", "template", ".obsidian", ".trash"}
+INDEX_HEADER = "Indexed:"
 
 
 def note_paths(vault):
@@ -53,35 +56,48 @@ def tags(front):
     return " ".join(tag.strip("\"'").lstrip("#") for tag in found)
 
 
-def sections(relative, lines):
-    starts = [number for number, line in enumerate(lines, 1) if line.startswith("## ")]
-    ends = [start - 1 for start in starts[1:]] + [len(lines)]
-    return [f"{relative}:{start}-{end} {lines[start - 1]}" for start, end in zip(starts, ends)]
-
-
-def build(vault):
-    index, outline = [], []
+def build_index(vault):
+    index = []
     for relative, path in note_paths(vault):
-        lines = read_lines(path)
-        front = frontmatter(lines)
+        front = frontmatter(read_lines(path))
         date = local_date(os.path.getmtime(path))
         summary = field(front, "summary") or "(no summary)"
         index.append(f"{relative} | {summary} | {tags(front)} | {date}")
-        outline += sections(relative, lines)
-    return index, outline
+    return index
 
 
-def join_old_log_entries(log_lines, today):
-    """Join entries 'date | path | reason' of earlier days into one line for each date and path."""
+def index_date(index_path):
+    """Return the date in the first line 'Indexed: YYYY-MM-DD', or an empty string."""
+    if not os.path.exists(index_path):
+        return ""
+    first_line = (read_lines(index_path) or [""])[0]
+    return first_line.removeprefix(INDEX_HEADER).strip()[:10]
+
+
+def split_log(daily_lines, today):
+    """Join entries 'date | path | reason' of earlier days into one line for each date and path.
+
+    Return the joined lines and the lines of today.
+    """
     joined, kept = {}, []
-    for line in log_lines:
+    for line in daily_lines:
         parts = [part.strip() for part in line.split("|", 2)]
         if len(parts) == 3 and parts[0] < today:
             joined.setdefault((parts[0], parts[1]), []).append(parts[2])
         elif line.strip():
             kept.append(line)
     old = [f"{date} | {path} | {'; '.join(reasons)}" for (date, path), reasons in sorted(joined.items())]
-    return old + kept
+    return old, kept
+
+
+def merge_daily_log(agent, today):
+    daily_path = os.path.join(agent, "daily-log.md")
+    if not os.path.exists(daily_path):
+        return
+    old, kept = split_log(read_lines(daily_path), today)
+    with open(os.path.join(agent, "update-log.md"), "a", encoding="utf-8") as file:
+        file.writelines(line + "\n" for line in old)
+    write(daily_path, kept)
 
 
 def read_lines(path):
@@ -98,19 +114,25 @@ def write(path, lines):
 
 
 def main():
-    if len(sys.argv) != 2:
-        sys.exit("Error: usage: vault-index.py VAULT")
-    agent = os.path.join(sys.argv[1], "Agent")
+    arguments = sys.argv[1:]
+    force = "--force" in arguments
+    if force:
+        arguments.remove("--force")
+    if len(arguments) != 1:
+        sys.exit("Error: usage: vault-index.py [--force] VAULT")
+    vault = arguments[0]
+    agent = os.path.join(vault, "Agent")
     if not os.path.isdir(agent):
         sys.exit(f"Error: folder missing: {agent}")
-    index, outline = build(sys.argv[1])
-    write(os.path.join(agent, "index.md"), index)
-    write(os.path.join(agent, "sections.md"), outline)
-    log = os.path.join(agent, "update-log.md")
-    if os.path.exists(log):
-        lines = read_lines(log)
-        write(log, join_old_log_entries(lines, local_date(time.time())))
-    print(f"indexed {len(index)} notes, {len(outline)} sections")
+    index_path = os.path.join(agent, "index.md")
+    today = local_date(time.time())
+    if not force and index_date(index_path) >= today:
+        print(f"index is current ({today})")
+        return
+    merge_daily_log(agent, today)
+    index = build_index(vault)
+    write(index_path, [f"{INDEX_HEADER} {time.strftime('%Y-%m-%d %H:%M')}", *index])
+    print(f"indexed {len(index)} notes")
 
 
 if __name__ == "__main__":

@@ -15,9 +15,9 @@ You are the vault manager. The prompt names one subcommand: `first-run`, `organi
 - Never change `<vault>/Daily` or `<vault>/template`.
 - Never delete a note. Ask before you merge or move notes.
 - Link only to notes that exist.
-- At the start of each subcommand, and after you change notes, run `python3 <claude-dir>/scripts/vault-index.py <vault>`. Do not write `index.md` or `sections.md` yourself.
+- At the start of each subcommand, run `python3 <claude-dir>/scripts/vault-index.py <vault>`. It writes the index only once each day. After `organize` changes notes, run it with `--force`. Do not write `index.md` yourself.
 - Each time that you change a note, update the `summary:` line in its frontmatter. Use one sentence. Notes in `Daily` have no summary.
-- Write each line of `<vault>/Agent/update-log.md` as `YYYY-MM-DD | path | reason`.
+- Record each change in `<vault>/Agent/daily-log.md` as `YYYY-MM-DD | path | reason`. Do not write in `update-log.md`.
 - If `<vault>` or `<vault>/Agent` is missing, stop. Tell the user to run `<claude-dir>/scripts/link-vault.sh MASTER_VAULT`.
 
 ## first-run
@@ -40,7 +40,7 @@ Plan part:
 Apply part (only after the user approves the plan):
 1. Make each change in `<vault>/Agent/organize-plan.md`.
 2. Use the tools in the project repository to check facts. Do not guess a fact.
-3. Record each change in `<vault>/Agent/update-log.md`.
+3. Record each change in `<vault>/Agent/daily-log.md`.
 
 ## lint
 This subcommand changes no note. It writes only `<vault>/Agent/lint-report.md`.
@@ -57,7 +57,7 @@ This subcommand changes no note. It writes only `<vault>/Agent/lint-report.md`.
 This subcommand changes no note. The prompt gives a question.
 
 1. Find the related notes. Follow "Find notes" in the `vault` skill.
-2. Read only the sections that you need. Use the line numbers in `<vault>/Agent/sections.md`.
+2. Read only the sections that you need. Get the line numbers with `python3 <claude-dir>/scripts/vault-outline.py NOTE`.
 3. Report in this format, with a maximum of 150 words:
    - **Answer**: one or two sentences. If the notes do not answer, write "No answer in the vault".
    - **Notes**: the path of each note that you used.

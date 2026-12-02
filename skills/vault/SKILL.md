@@ -26,7 +26,7 @@ The option `--create` makes missing folders in the master vault.
 | `../vault/Work/issues` | Memos about issues | Read and write |
 | `../vault/Work/knowledge` | Knowledge base. It has the folders `setup` and `tool` | Read and write |
 | `../vault/template` | Note templates | Read only |
-| `../vault/Agent` | Index, section list, reports, and guide. It is a folder of the vault, so it syncs with the vault | Read and write |
+| `../vault/Agent` | Index, logs, reports, and guide. It is a folder of the vault, so it syncs with the vault | Read and write |
 
 The link script adds deny rules for Daily and template to `settings.json`. A symbolic link does not stop writes.
 
@@ -34,10 +34,10 @@ The link script adds deny rules for Daily and template to `settings.json`. A sym
 
 1. Read `../vault/Agent/vault-guide.md`.
 2. If it is missing, run the `vault-manager` agent with the subcommand `first-run`.
-3. If you have Bash, run `python3 <claude-dir>/scripts/vault-index.py ../vault`. It does these tasks without an LLM:
-   - It writes `../vault/Agent/index.md`: one line for each note, `path | summary | tags | file date`.
-   - It writes `../vault/Agent/sections.md`: one line for each H2 heading, `path:first-last ## heading`.
-   - It joins the update-log entries of earlier days into one line for each date and note.
+3. If you have Bash, run `python3 <claude-dir>/scripts/vault-index.py ../vault`. It uses no LLM.
+   - The first line of `../vault/Agent/index.md` is `Indexed: YYYY-MM-DD HH:MM`. If that date is today, the script does nothing.
+   - If the date is before today, it writes the index again: one line for each note, `path | summary | tags | file date`.
+   - Then it moves the entries of earlier days from `daily-log.md` to `update-log.md`, with one line for each date and note.
 
 ## Find notes
 
@@ -45,7 +45,7 @@ Do not read the whole vault. Use the index and search tools. Do this before you 
 
 1. Search the index for a keyword: `rg -i --no-ignore KEYWORD ../vault/Agent/index.md`. Do not read the whole index.
 2. If the index does not help, search the notes with `rg -L --no-ignore`. The file `../vault/.gitignore` hides all notes from a plain `rg`.
-3. Find the section that you need: `rg -i --no-ignore NOTE-NAME ../vault/Agent/sections.md`. Read only those lines of the note, with the line numbers from `sections.md`. Read the whole note only if it has no sections.
+3. Before you read a long note, run `python3 <claude-dir>/scripts/vault-outline.py NOTE`. It shows the H1 to H3 headings as `first-last # heading`. Read only the lines of the section that you need.
 4. To list tags, run `<claude-dir>/scripts/list-tags.sh ../vault`. It reads inline tags and frontmatter tags. Do not store the list in a file.
 5. Use only tags that already exist. If you need a new tag, ask me.
 
@@ -78,7 +78,7 @@ Rules for all notes:
 Many notes, for example tool notes, are old. Update them.
 
 - Use the tools in the project repository to check facts. Do not guess.
-- Record each update in `../vault/Agent/update-log.md`. Use one line for each update: `YYYY-MM-DD | path | reason`.
+- Record each update in `../vault/Agent/daily-log.md`. Use one line for each update: `YYYY-MM-DD | path | reason`. Do not write in `update-log.md`. The index script moves the entries there.
 - Do not delete notes. Ask before you merge or move notes.
 
 ## Vault manager agent
