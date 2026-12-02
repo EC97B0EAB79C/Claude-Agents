@@ -81,5 +81,5 @@ The script links the vault folders into `../vault/`. To use another folder, for 
 
 Two scripts help agents find notes without an LLM:
 
-- `.claude/scripts/vault-index.py ../vault` runs once each day. It writes `Agent/index.md` with the index date and one line for each note, with the `summary:` from its frontmatter. Agents search the index with `rg` and do not read all of it. It also moves the entries of earlier days from `Agent/daily-log.md` to `Agent/update-log.md`, with one line for each date and note.
+- `.claude/scripts/vault-index.py ../vault` runs once each day. It writes `Agent/index.md` with the index date and one line for each note, with the `summary:` from its frontmatter. Agents search the index with `rg` and do not read all of it. When an agent changes a summary, it appends a new line to the index. The daily run removes these lines. It also moves the entries of earlier days from `Agent/daily-log.md` to `Agent/update-log.md`, with one line for each date and note.
 - `.claude/scripts/vault-outline.py NOTE` shows the H1 to H3 headings of a note with their lines. Agents read only the section that they need.

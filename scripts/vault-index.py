@@ -2,7 +2,8 @@
 """Keep the Agent files of the vault current, without an LLM.
 
 Runs only if the date in Agent/index.md is before today, or with --force.
-Writes Agent/index.md: the index date, then one line for each note.
+Writes Agent/index.md again: the index date, then one line for each note.
+This removes the lines that agents appended to the index during the day.
 Moves the entries of earlier days from Agent/daily-log.md to Agent/update-log.md,
 with one line for each date and note.
 Usage: vault-index.py [--force] VAULT

@@ -43,7 +43,7 @@ The link script adds deny rules for Daily and template to `settings.json`. A sym
 
 Do not read the whole vault. Use the index and search tools. Do this before you ask me a question.
 
-1. Search the index for a keyword: `rg -i --no-ignore KEYWORD ../vault/Agent/index.md`. Do not read the whole index.
+1. Search the index for a keyword: `rg -i --no-ignore KEYWORD ../vault/Agent/index.md`. Do not read the whole index. If the index has two lines for one path, use the last line.
 2. If the index does not help, search the notes with `rg -L --no-ignore`. The file `../vault/.gitignore` hides all notes from a plain `rg`.
 3. Before you read a long note, run `python3 <claude-dir>/scripts/vault-outline.py NOTE`. It shows the H1 to H3 headings as `first-last # heading`. Read only the lines of the section that you need.
 4. To list tags, run `<claude-dir>/scripts/list-tags.sh ../vault`. It reads inline tags and frontmatter tags. Do not store the list in a file.
@@ -67,6 +67,7 @@ Rules for automatic notes:
 Rules for all notes:
 
 - Each note has a `summary:` line in its frontmatter: one sentence about the content. Each time that you change a note, update its summary. If the note has no summary, add one. Notes in `Daily` are read only, so they have no summary.
+- After you change a summary, append one line to the index. Do not read the index first: `printf '%s\n' 'path | summary | tags | YYYY-MM-DD' >> ../vault/Agent/index.md`. The daily index run removes these lines.
 
 - Keep the sections Task, Progress, and Details in each task note.
 - When you add to Progress, add a wikilink to the daily note of that day. Example: `[[2026-06-17]]`.
@@ -78,7 +79,7 @@ Rules for all notes:
 Many notes, for example tool notes, are old. Update them.
 
 - Use the tools in the project repository to check facts. Do not guess.
-- Record each update in `../vault/Agent/daily-log.md`. Use one line for each update: `YYYY-MM-DD | path | reason`. Do not write in `update-log.md`. The index script moves the entries there.
+- Record each update in `../vault/Agent/daily-log.md`. Append one line for each update, and do not read the file first: `printf '%s\n' 'YYYY-MM-DD | path | reason' >> ../vault/Agent/daily-log.md`. Do not write in `update-log.md`. The index script moves the entries there.
 - Do not delete notes. Ask before you merge or move notes.
 
 ## Vault manager agent

@@ -17,7 +17,8 @@ You are the vault manager. The prompt names one subcommand: `first-run`, `organi
 - Link only to notes that exist.
 - At the start of each subcommand, run `python3 <claude-dir>/scripts/vault-index.py <vault>`. It writes the index only once each day. After `organize` changes notes, run it with `--force`. Do not write `index.md` yourself.
 - Each time that you change a note, update the `summary:` line in its frontmatter. Use one sentence. Notes in `Daily` have no summary.
-- Record each change in `<vault>/Agent/daily-log.md` as `YYYY-MM-DD | path | reason`. Do not write in `update-log.md`.
+- After you change a summary, append the index line with `printf ... >> <vault>/Agent/index.md`, as the `vault` skill says. Do not read the index first.
+- Record each change in `<vault>/Agent/daily-log.md` as `YYYY-MM-DD | path | reason`. Append it with `printf ... >>`, and do not read the file first. Do not write in `update-log.md`.
 - If `<vault>` or `<vault>/Agent` is missing, stop. Tell the user to run `<claude-dir>/scripts/link-vault.sh MASTER_VAULT`.
 
 ## first-run
