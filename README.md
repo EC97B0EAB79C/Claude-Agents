@@ -23,7 +23,6 @@ flowchart TD
         worker["worker or worker-copilot<br/>code and documents"]
         reviewer["reviewer<br/>finds faults"]
         architect --> worker --> reviewer
-        architect -.->|search| researcher
     end
 
     clerk["clerk<br/>branch, checks, commits, progress file"]
@@ -35,6 +34,8 @@ flowchart TD
     auditor -.->|ask, note| vaultManager
     reviewer -->|faults| auditor
     researcher -->|facts| auditor
+    build -.->|facts| researcher
+    ideas -.->|facts| researcher
     planner -->|ideas| auditor
 
     skills["skills<br/>writing-style, coding-style,<br/>idea-flow, multi-repo-fault, vault"]
@@ -48,8 +49,8 @@ flowchart TD
 
 ## Nested subagents
 
-Only the architect can send a subagent: the researcher, for large code searches. All other subagents have no `Agent` tool.
-In a subagent file, Claude Code ignores the list in `Agent(...)`. The architect body has the limit.
+All subagents except vault-manager can send the researcher (haiku) for facts. They cannot send other agents.
+In a subagent file, Claude Code ignores the list in `Agent(...)`, so `Agent(researcher)` lets the subagent send any agent. The rule in the body of each agent file is the only limit.
 
 ## Use
 
