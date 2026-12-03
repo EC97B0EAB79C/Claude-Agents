@@ -74,6 +74,29 @@ Rules for all notes:
 - Link only to notes that exist. Check with `rg -L --no-ignore` before you write a link.
 - If a concept has no note, write the link and add it to `../vault/Agent/forward-references.md`.
 
+## Daily briefing
+
+If I ask for a daily briefing, write a short summary of the work and the Todo list.
+
+1. Look at the current time.
+   - Before 12:00, the work day is yesterday and the Todo day is today.
+   - At 12:00 or after, the work day is today and the Todo day is tomorrow.
+2. Get the work of the work day from these sources:
+   - The daily note of the work day in `../vault/Daily`.
+   - Progress entries with a link to that daily note. Search with `rg -L --no-ignore '\[\[YYYY-MM-DD\]\]' ../vault/Work`.
+   - The lines of that date in `../vault/Agent/daily-log.md`.
+3. Get the Todo items from open tasks (`- [ ]`) in the daily note and in the task notes. Add the next step of each task that has progress on the work day.
+4. Write the briefing to `../vault/Agent/scratchpad.md`. Replace the old content. Use this layout:
+
+   ```
+   ## Work YYYY-MM-DD
+   - task name: what I did
+   ## Todo YYYY-MM-DD
+   - task name: next step
+   ```
+5. Use one short line for each item. Do not add links or tags, so that I can copy and paste the text.
+6. Tell me the file path in one line.
+
 ## Outdated notes
 
 Many notes, for example tool notes, are old. Update them.
