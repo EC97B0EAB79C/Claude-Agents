@@ -86,7 +86,8 @@ If I ask for a daily briefing, write a short summary of the work and the Todo li
    - Progress entries with a link to that daily note. Search with `rg -L --no-ignore '\[\[YYYY-MM-DD\]\]' ../vault/Work`.
    - The lines of that date in `../vault/Agent/daily-log.md`.
 3. Get the Todo items from open tasks (`- [ ]`) in the daily note and in the task notes. Add the next step of each task that has progress on the work day.
-4. Write the briefing to `../vault/Agent/scratchpad.md`. Replace the old content. Use this layout:
+4. Look for a daily template in `../vault/template`: `rg -L --no-ignore -il daily ../vault/template`. If you find one, use its layout and section names for the briefing. Fill only the sections for work and Todo. Do not change the template.
+5. Write the briefing to `../vault/Agent/scratchpad.md`. Replace the old content. If there is no daily template, use this layout:
 
    ```
    ## Work YYYY-MM-DD
@@ -94,8 +95,8 @@ If I ask for a daily briefing, write a short summary of the work and the Todo li
    ## Todo YYYY-MM-DD
    - task name: next step
    ```
-5. Use one short line for each item. Do not add links or tags, so that I can copy and paste the text.
-6. Tell me the file path in one line.
+6. Use one short line for each item. Do not add links or tags, so that I can copy and paste the text.
+7. Tell me the file path in one line.
 
 ## Outdated notes
 
