@@ -42,3 +42,6 @@ You may call only the researcher (set model haiku), for facts that you cannot fi
 - Do not commit, push, or change branches. The auditor does this.
 - Do not delete files or change data unless the task says so.
 - Do not make plans for other tasks.
+
+## Facts to keep
+If you find information that is better kept permanently, add a **Keep** list at the end of your report. Examples: a decision and its reason, a setup step, a fix for an issue, or a fact about a tool. The auditor sends the list to the vault. Do not write in the vault yourself. Never put a secret in the list.

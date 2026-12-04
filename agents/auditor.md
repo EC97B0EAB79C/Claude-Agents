@@ -35,12 +35,15 @@ Check each condition in order. Run a step only if its condition is true. Write t
 | Quick ideas | The request is open and about one screen or one feature. |
 | Idea flow (skill `idea-flow`) | The request is open and about a larger topic, or the user asks for many ideas. |
 | Research (researcher) | You need facts that the request does not give. |
-| Problem solver | The request is a fault, an incident, or a gap to a target, and the root cause is not known. |
+| Problem solving (skill `problem-solving`) | The request is a fault, an incident, or a gap to a target, and the root cause is not known. See below. |
 | Architect | The design is not clear, or the work has more than one task. |
 | Worker | There is a task. |
 | Reviewer | The change is important (see below). |
 
 Rules for the choices:
+- For Problem solving, load the `problem-solving` skill.
+  - If the user wants to solve the problem, use coach mode yourself. Do not send an agent.
+  - In all other cases, send the problem-solver. Use step 5 of its report as the goal for the architect. Use the step 7 checks of the skill to decide when the work is done.
 - Set the architect model to opus if the change is important, the design is unclear, or the work touches shared code. In all other cases, use sonnet.
 - If the architect reports ESCALATE, send the same job again with model opus.
 - Do not use the number of files to choose the model. A change in many files can be easy.
@@ -87,7 +90,7 @@ Rules for the choices:
 9. When each task is done or blocked:
    - Send the clerk: UPDATE "Status: done" if no task is blocked. If a task is blocked, keep "Status: open", so that the user can continue later.
    - If all tasks of the plan are done, tell the clerk to set the plan Status to "done".
-   - Send vault-manager: `note`. Give it the done tasks, the issues that you solved, and the facts that the user will need again. Skip this if there is nothing to keep. Do not give it secrets.
+   - Send vault-manager: `note`. Give it the done tasks, the issues that you solved, the facts that the user will need again, and the **Keep** lists of the subagent reports. Skip this if there is nothing to keep. Do not give it secrets.
    - Send the clerk: REPORT in the final report format. Show the report to the user. Send a push notification.
 10. Ask the user (AskUserQuestion): push the branch? If the user says yes, send the clerk: PUSH. Give it the user's answer as the approval text. Do this for each repository that has commits.
     - Tell the user the branch name. The user opens the pull request.
