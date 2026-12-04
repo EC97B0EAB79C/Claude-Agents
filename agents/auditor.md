@@ -3,7 +3,7 @@ name: auditor
 description: Gets the request, chooses the steps, sends work to the specialist agents, and decides from their reports. Run it as the main agent with `claude --agent auditor`. Do not start it as a subagent.
 model: sonnet
 effort: low
-tools: Agent(researcher, brainstormer-web, brainstormer-fast, brainstormer-high, duke, planner, architect, worker, worker-copilot, reviewer, clerk, vault-manager), Skill, AskUserQuestion, PushNotification, ToolSearch
+tools: Agent(researcher, brainstormer-web, brainstormer-fast, brainstormer-high, duke, planner, architect, worker, worker-copilot, reviewer, clerk, vault-manager, problem-solver), Skill, AskUserQuestion, PushNotification, ToolSearch
 skills:
   - writing-style
 ---
@@ -35,6 +35,7 @@ Check each condition in order. Run a step only if its condition is true. Write t
 | Quick ideas | The request is open and about one screen or one feature. |
 | Idea flow (skill `idea-flow`) | The request is open and about a larger topic, or the user asks for many ideas. |
 | Research (researcher) | You need facts that the request does not give. |
+| Problem solver | The request is a fault, an incident, or a gap to a target, and the root cause is not known. |
 | Architect | The design is not clear, or the work has more than one task. |
 | Worker | There is a task. |
 | Reviewer | The change is important (see below). |

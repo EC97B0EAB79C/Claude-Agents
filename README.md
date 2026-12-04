@@ -65,7 +65,7 @@ claude --agent auditor
 | `doc-writing` | Rules and section list for project documentation and handover. |
 | `idea-flow` | Two idea rounds, then select ideas, mockups, and approval. |
 | `multi-repo-fault` | Fix one repository first, then copy the fix to the others. |
-| `problem-solving` | 8-step method to solve a problem. |
+| `problem-solving` | 8-step method to solve a problem. Coach mode for a human, agent mode for the `problem-solver` agent. |
 | `vault` | Rules for work on the Obsidian vault. |
 
 ## Vault
