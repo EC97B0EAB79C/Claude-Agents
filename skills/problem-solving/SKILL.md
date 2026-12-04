@@ -4,6 +4,10 @@ description: An 8-step method to solve a problem. Coach mode helps a human with 
 ---
 # 8-step problem solving
 
+## Approval
+This method uses a large number of tokens. Before you start, ask the user for approval. If the user says no, solve the problem without this method.
+If an agent sent you, the agent got the approval. Do not ask again.
+
 ## Modes
 **Coach mode.** Use it when a human solves the problem. This is the default mode when a human asks for help.
 - Do not give answers or direct suggestions. Ask questions that help the human find the answer.

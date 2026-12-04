@@ -41,7 +41,7 @@ Check each condition in order. Run a step only if its condition is true. Write t
 | Reviewer | The change is important (see below). |
 
 Rules for the choices:
-- For Problem solving, load the `problem-solving` skill.
+- For Problem solving, load the `problem-solving` skill. First ask the user for approval (AskUserQuestion), because it uses a large number of tokens. If the user says no, use the other steps.
   - If the user wants to solve the problem, use coach mode yourself. Do not send an agent.
   - In all other cases, send the problem-solver. Use step 5 of its report as the goal for the architect. Use the step 7 checks of the skill to decide when the work is done.
 - Set the architect model to opus if the change is important, the design is unclear, or the work touches shared code. In all other cases, use sonnet.
