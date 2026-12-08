@@ -1,0 +1,6 @@
+# Local settings and the files that the agents make for each project.
+settings.local.json
+plans/
+context/
+mockups/
+project.md
