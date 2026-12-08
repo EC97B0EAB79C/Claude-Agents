@@ -20,6 +20,46 @@
           }
         ]
       }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/scripts/sessions.py\"; [ -f \"$f\" ] || f=\"$HOME/.claude/scripts/sessions.py\"; python3 \"$f\" hook"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/scripts/sessions.py\"; [ -f \"$f\" ] || f=\"$HOME/.claude/scripts/sessions.py\"; python3 \"$f\" hook"
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/scripts/sessions.py\"; [ -f \"$f\" ] || f=\"$HOME/.claude/scripts/sessions.py\"; python3 \"$f\" hook"
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/scripts/sessions.py\"; [ -f \"$f\" ] || f=\"$HOME/.claude/scripts/sessions.py\"; python3 \"$f\" hook"
+          }
+        ]
+      }
     ]
   }
 }

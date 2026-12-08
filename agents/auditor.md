@@ -74,7 +74,8 @@ Choices:
    - Ask the user: push the branch? If yes, send the clerk PUSH with the user's answer as the approval text. The user opens the pull request.
 
 ## Session file
-Write it for the user, with `writing-style`. Edit it after each step. A hook writes the agent log, so do not write one.
+Write it for the user, with `writing-style`. Edit it after each step. Read it again before each edit, because the hooks change it.
+The hooks write the agent log, set Status to working when the user writes, and set it to waiting for you when your turn ends. You set done, blocked, and Needs you.
 Keep the header current: Status (working, waiting for you, blocked, or done), Goal, and Needs you. For each task or choice, write one Done or Decisions line, with the commit and "Why: <reason>".
 
 ## Questions

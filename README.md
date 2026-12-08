@@ -74,12 +74,24 @@ claude --agent auditor
 
 ## Sessions
 
-The auditor keeps one session file for each branch. All projects write their session files to one folder, so you can see all sessions in one place.
+Each Claude Code session in a project with these files gets a session file, also when you do not use the auditor. All projects write their session files to one folder, so you can see all sessions in one place.
 
 - The folder is `$SESSIONS_DIR`. If it is not set and the vault is linked, it is `../vault/Agent/sessions`, so Obsidian shows it on your phone. Otherwise, it is `~/.claude/sessions`.
-- The session file is `<project>--<branch>.md`. Its top lines are Status, Goal, and Needs you. Its Done and Decisions lines tell what the agents did and why.
-- A hook in `settings.json` writes `<project>--<branch>.log`, with one line for each agent call. No AI model writes the log.
+- The session file is `<project>--<branch>.md`. Its top lines are Status, Goal, and Needs you. In auditor sessions, its Done and Decisions lines tell what the agents did and why.
+- Hooks in `settings.json` keep the file current. No AI model runs in them.
+
+| Hook event | What the hook does |
+|---|---|
+| UserPromptSubmit | Makes the session file at the first prompt, with the prompt as the Goal. Sets Status to working. Logs the prompt. |
+| Stop | Sets Status to waiting for you when Claude finishes its turn. |
+| Notification | Sets Status to waiting for you, and writes the permission question in Needs you. |
+| SessionEnd | Sets Status to done. For an auditor session with open work, it asks you to continue in a new session. |
+| PreToolUse (Agent), SubagentStop | Logs the start and the end of each agent call in `<project>--<branch>.log`. |
+
+- If the auditor makes a new branch after the first prompt, the hook moves the session file and its log to the new branch.
 - Run `python3 .claude/scripts/sessions.py` from a project root to see all open sessions. Add `--all` to also see the done sessions.
+- Run `python3 .claude/scripts/sessions.py --watch` to see the sessions in real time. It draws the list again every 2 seconds. Add a number to change the interval, for example `--watch 5`. Press Ctrl+C to stop.
+- The first line of each prompt goes into the session folder. If the folder is in your vault, do not put secrets in prompts.
 
 ```
 web / export-csv                     WORKING          updated 05:07

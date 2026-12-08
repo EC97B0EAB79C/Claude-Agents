@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
-"""Show the auditor sessions of all projects, and log the agent calls of each session.
+"""Show the Claude Code sessions of all projects, and keep their status with hooks.
 
 Each session has two files in the sessions folder:
-  <project>--<branch>.md   the session file that the auditor keeps for the user
-  <project>--<branch>.log  one line for each agent call, written by the hook
-The sessions folder is $SESSIONS_DIR, else <vault>/Agent/sessions if the vault is linked,
-else ~/.claude/sessions.
+  <project>--<branch>.md   the session file: Status, Goal, and Needs you, then the auditor sections
+  <project>--<branch>.log  one line for each prompt and each agent call
+The hooks make the session file at the first prompt and keep Status current. The auditor
+writes the Done and Decisions sections. The sessions folder is $SESSIONS_DIR, else
+<vault>/Agent/sessions if the vault is linked, else ~/.claude/sessions.
 
 Usage:
   sessions.py [--all]            show the open sessions; --all also shows the done sessions
+  sessions.py --watch [SECONDS]  show the sessions again every 2 seconds, or every SECONDS
   sessions.py path [--branch B]  print the session file of this folder and branch
-  sessions.py hook               log an agent call; Claude Code sends the hook event on stdin
+  sessions.py hook               handle a hook event; Claude Code sends the event on stdin
 """
 
 import json
@@ -26,6 +28,8 @@ STATUS_COLORS = {"waiting for you": "33", "blocked": "31", "working": "32", "don
 IDLE_WARNING = 30 * 60  # A working session with no change for this long can be stopped.
 OPEN_LIMIT = 2 * 3600  # A call with no end after this long is not shown as running.
 TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
+NOTICE = "Notice: "  # Marks a Needs you line that a notification wrote.
+STATUS_EVENTS = ("UserPromptSubmit", "Stop", "Notification", "SessionEnd")
 
 
 def sessions_dir(project):
@@ -72,15 +76,96 @@ def row_time(row):
     return time.mktime(time.strptime(row[0], TIME_FORMAT))
 
 
-def log_call(event):
+def handle_hook(event):
     project = os.environ.get("CLAUDE_PROJECT_DIR") or event.get("cwd", ".")
-    log = session_path(project).with_suffix(".log")
-    if not log.with_suffix(".md").exists():
-        return  # Log only the sessions of the auditor.
-    row = call_row(event, read_log(log), project)
-    if row:
-        with log.open("a") as file:
-            file.write(" | ".join([time.strftime(TIME_FORMAT)] + [clean(f) for f in row]) + "\n")
+    path = session_path(project)
+    title = f"{Path(project).resolve().name} / {git_branch(project) or 'no branch'}"
+    move_placeholders(path, event.get("session_id", ""), title)
+    if event.get("hook_event_name") in STATUS_EVENTS:
+        update_status(path, event, title)
+    if path.exists():
+        log = path.with_suffix(".log")
+        row = call_row(event, read_log(log), project)
+        if row:
+            with log.open("a") as file:
+                file.write(" | ".join([time.strftime(TIME_FORMAT)] + [clean(f) for f in row]) + "\n")
+
+
+# Session file: the hooks keep the header current. The auditor adds a "## State" section.
+
+
+def update_status(path, event, title):
+    """Set Status and Needs you from a main session event. Make the file at the first prompt."""
+    name = event["hook_event_name"]
+    if not path.exists():
+        if name != "UserPromptSubmit":
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"# {title}\nStatus: working\nGoal: {clean(event.get('prompt', ''))}\nNeeds you: none\n")
+    text = path.read_text()
+    header, by_auditor = read_header(text), "## State" in text
+    status, needs = header.get("status", "").lower(), header.get("needs you", "none")
+    changes = {"Session": event.get("session_id", "")}
+    if name == "UserPromptSubmit" and not (by_auditor and status == "done"):
+        changes.update({"Status": "working", "Needs you": "none"})
+    if name == "Stop" and status == "working":
+        changes["Status"] = "waiting for you"
+    if name == "Stop" and needs.startswith(NOTICE):
+        changes["Needs you"] = "none"
+    if name == "Notification" and status == "working":
+        changes.update({"Status": "waiting for you", "Needs you": NOTICE + clean(event.get("message", ""))})
+    if name == "SessionEnd" and not by_auditor:
+        changes.update({"Status": "done", "Needs you": "none"})
+    if name == "SessionEnd" and by_auditor and status == "working":
+        changes.update({"Status": "waiting for you", "Needs you": "The session ended. Say continue in a new session."})
+    write_header(path, changes)
+
+
+def move_placeholders(path, session_id, title):
+    """Move the file that the hook made for this session on an earlier branch into this file."""
+    if not session_id:
+        return
+    project = path.name.split("--")[0]
+    for old in path.parent.glob(f"{project}--*.md"):
+        text = old.read_text()
+        if old == path or f"Session: {session_id}\n" not in text or "## State" in text:
+            continue
+        old_log, log = old.with_suffix(".log"), path.with_suffix(".log")
+        if old_log.exists():
+            log.write_text(old_log.read_text() + (log.read_text() if log.exists() else ""))
+            old_log.unlink()
+        if path.exists():
+            old.unlink()
+        else:
+            path.write_text(f"# {title}\n" + text.split("\n", 1)[1])
+            old.unlink()
+
+
+def read_header(text):
+    """Return the "Key: value" lines above the first section, with lower-case keys."""
+    header = {}
+    for line in text.splitlines()[1:]:
+        if line.startswith("## "):
+            break
+        key, _, value = line.partition(":")
+        header[key.strip().lower()] = value.strip()
+    return header
+
+
+def write_header(path, changes):
+    """Set "Key: value" lines above the first section. Add a key that is not there."""
+    lines = path.read_text().splitlines()
+    end = next((i for i, line in enumerate(lines) if line.startswith("## ")), len(lines))
+    for key, value in changes.items():
+        index = next((i for i in range(1, end) if lines[i].lower().startswith(key.lower() + ":")), None)
+        if index is None:
+            index = max(i for i in range(end) if lines[i].strip()) + 1
+            lines.insert(index, "")
+            end += 1
+        lines[index] = f"{key}: {value}"
+    text = "\n".join(lines) + "\n"
+    if text != path.read_text():
+        path.write_text(text)
 
 
 def call_row(event, rows, project):
@@ -88,6 +173,8 @@ def call_row(event, rows, project):
     tool_input = event.get("tool_input") or {}
     call_id = "#" + event.get("tool_use_id", "")[-6:]
     caller = f"from {event['agent_type']}" if event.get("agent_type") else ""
+    if event.get("hook_event_name") == "UserPromptSubmit":
+        return ["prompt", "-", "you", event.get("prompt", ""), ""]
     if event.get("tool_name") in ("Agent", "Task"):
         agent = tool_input.get("subagent_type", "general-purpose")
         return ["start", call_id, agent_label(project, agent, tool_input),
@@ -147,30 +234,37 @@ def clean(text):
 # Display
 
 
-def show(include_done):
+def render(include_done):
     folder = sessions_dir(Path.cwd())
     sessions = [read_session(path) for path in sorted(folder.glob("*.md"))]
     sessions = [s for s in sessions if include_done or s["status"] != "done"]
     if not sessions:
-        print(f"No open sessions in {folder}")
-        return
+        return f"No open sessions in {folder}\n"
     sessions.sort(key=lambda s: (rank(s["status"]), -s["updated"]))
     counts = Counter(s["status"] for s in sessions)
     summary = ", ".join(f"{counts[status]} {status}" for status in sorted(counts, key=rank))
     noun = "session" if len(sessions) == 1 else "sessions"
-    print(f"{len(sessions)} {noun} in {folder}: {summary}\n")
+    lines = [f"{len(sessions)} {noun} in {folder}: {summary}", ""]
     for session in sessions:
-        print_session(session)
+        lines += session_lines(session) + [""]
+    return "\n".join(lines) + "\n"
+
+
+def watch(include_done, seconds):
+    """Draw the sessions again every few seconds, until the user presses Ctrl+C."""
+    try:
+        while True:
+            screen = render(include_done)
+            top = f"{time.strftime('%H:%M:%S')}  new view every {seconds}s, Ctrl+C to stop"
+            print(f"\033[H\033[J{top}\n\n{screen}", end="", flush=True)
+            time.sleep(seconds)
+    except KeyboardInterrupt:
+        print()
 
 
 def read_session(path):
-    lines = path.read_text().splitlines()
-    header = {}
-    for line in lines[1:]:
-        if line.startswith("## "):
-            break
-        key, _, value = line.partition(":")
-        header[key.strip().lower()] = value.strip()
+    text = path.read_text()
+    lines, header = text.splitlines(), read_header(text)
     log = path.with_suffix(".log")
     return {
         "title": lines[0].lstrip("# ") if lines else path.stem,
@@ -182,24 +276,27 @@ def read_session(path):
     }
 
 
-def print_session(session):
+def session_lines(session):
     status, rows = session["status"], session["rows"]
-    print(f"{session['title']:<36} {paint(f'{status.upper():<16}', status)} updated {clock(session['updated'])}")
-    print(f"  {'Goal':<10} {session['goal']}")
+    lines = [f"{session['title']:<36} {paint(f'{status.upper():<16}', status)} updated {clock(session['updated'])}",
+             f"  {'Goal':<10} {session['goal']}"]
     if session["needs"].lower() != "none":
-        print(f"  {'Needs you':<10} {session['needs']}")
+        lines.append(f"  {'Needs you':<10} {session['needs']}")
+    prompts = [row for row in rows if row[1] == "prompt"]
+    if len(prompts) > 1:
+        lines.append(f"  {'Asked':<10} {clock(row_time(prompts[-1]))} {prompts[-1][4]}")
     running = [row for row in open_calls(rows) if time.time() - row_time(row) < OPEN_LIMIT]
     for index, row in enumerate(running):
         label, caller = "Running" if index == 0 else "", f" ({row[5]})" if row[5:] and row[5] else ""
-        print(f"  {label:<10} {row[3].split(' @')[0]} {row[4]}{caller}, {duration(time.time() - row_time(row))}")
+        lines.append(f"  {label:<10} {row[3].split(' @')[0]} {row[4]}{caller}, {duration(time.time() - row_time(row))}")
     ends = [row for row in rows if row[1] == "end"]
     if ends:
         last = ends[-1]
-        print(f"  {'Last':<10} {clock(row_time(last))} {last[3].split(' @')[0]} done in {last[4][4:]}: {last[5]}")
+        lines.append(f"  {'Last':<10} {clock(row_time(last))} {last[3].split(' @')[0]} done in {last[4][4:]}: {last[5]}")
     idle = time.time() - session["updated"]
     if status == "working" and not running and idle > IDLE_WARNING:
-        print(f"  {'Note':<10} no change for {duration(idle)}. Is the session still open?")
-    print()
+        lines.append(f"  {'Note':<10} no change for {duration(idle)}. Is the session still open?")
+    return lines
 
 
 def rank(status):
@@ -228,13 +325,16 @@ def paint(text, status):
 
 def main(args):
     if args[:1] == ["hook"]:
-        log_call(json.load(sys.stdin))
+        handle_hook(json.load(sys.stdin))
     elif args[:1] == ["path"]:
         path = session_path(Path.cwd(), args[2] if args[1:2] == ["--branch"] else "")
         path.parent.mkdir(parents=True, exist_ok=True)
         print(path)
+    elif "--watch" in args:
+        after = args[args.index("--watch") + 1:][:1]
+        watch("--all" in args, int(after[0]) if after and after[0].isdigit() else 2)
     else:
-        show("--all" in args)
+        print(render("--all" in args), end="")
 
 
 if __name__ == "__main__":
