@@ -1,52 +1,68 @@
 # Claude-Agents
 
-A set of Claude Code agents and skills. One main agent, the auditor, splits each request into steps. Specialist agents do each step. The auditor decides from their reports.
+A set of Claude Code agents and skills. The main agent, the auditor, runs the main loop. A cheap agent reads large files. The other subagents think and work in their own context. Each subagent returns a short report, so the context of the auditor stays small.
 
 Clone this repository as the `.claude` folder of a project.
 
 ```mermaid
 flowchart TD
-    user(["User request"]) --> auditor["<b>auditor</b><br/>chooses steps and decides"]
+    user(["User request"]) --> auditor["<b>auditor</b> (sonnet)<br/>keeps the loop and decides"]
 
-    subgraph understand ["Understand"]
-        researcher["<b>researcher</b><br/>finds facts"]
-    end
-
-    subgraph ideas ["Idea flow (open requests)"]
-        brainstormers["<b>brainstormer-fast, -high, -web, duke</b><br/>give ideas"]
-        planner["<b>planner</b><br/>selects ideas"]
-        brainstormers -->|ideas| planner
-    end
-
-    subgraph build ["Build"]
-        architect["<b>architect</b><br/>writes the plan"]
-        worker["<b>worker, worker-copilot</b><br/>change code and documents"]
-        reviewer["<b>reviewer</b><br/>finds faults"]
-        architect -->|tasks| worker -->|diff| reviewer
-    end
-
-    clerk["<b>clerk</b><br/>runs checks, commits, keeps the progress file"]
-    vaultManager["<b>vault-manager</b><br/>reads and writes notes"]
-    vault[("Obsidian vault<br/>../vault/")]
+    researcher["<b>researcher</b> (haiku)<br/>reads large files, writes context files"]
+    brainstormer["<b>brainstormer</b><br/>lens: fast, deep, web, contrarian"]
+    analyst["<b>analyst</b> (sonnet or opus)<br/>mode: design, review, solve, select"]
+    worker["<b>worker</b> (haiku or sonnet)<br/>changes code and documents"]
+    clerk["<b>clerk</b> (haiku)<br/>start, verify, commit, push"]
+    vaultManager["<b>vault-manager</b><br/>writes notes"]
+    context[(".claude/context/<br/>large facts")]
+    session[("session file and log<br/>for the user")]
 
     auditor -->|question| researcher
-    auditor -->|topic| ideas
-    auditor -->|goal| architect
+    auditor -->|topic| brainstormer
+    auditor -->|mode and goal| analyst
+    auditor -->|task| worker
     auditor -.->|operations| clerk
-    auditor -.->|ask, note| vaultManager
-    vaultManager <--> vault
+    auditor -.->|note| vaultManager
 
-    researcher -->|facts| auditor
-    planner -->|selected ideas| auditor
-    reviewer -->|faults| auditor
-    ideas -.->|question| researcher
-    build -.->|question| researcher
+    researcher -->|writes| context
+    brainstormer -->|writes ideas| context
+    context -->|read| analyst
+    context -->|read| worker
+    auditor -->|edits| session
+    clerk -->|starts| session
+
+    researcher -->|short facts| auditor
+    analyst -->|short result| auditor
+    worker -->|status| auditor
 ```
+
+## The main loop
+
+1. The auditor reads only its own state: the session file, the plan files, and `.claude/project.md`.
+2. The researcher (haiku) reads large files and returns 150 words or fewer. It writes the long facts to `.claude/context/<name>.md`.
+3. The auditor gives the path of a context file to the next agent. It does not copy the content.
+4. The analyst and the worker think and work in their own context. They return a short report.
+5. For a fault, the auditor sends the fault to the same worker with `SendMessage`. The worker keeps its context.
+6. The clerk runs VERIFY and COMMIT in one message. The full tests run once at the end of a plan, or for each important change.
+
+## Agents
+
+| Agent | Model | Job |
+|---|---|---|
+| `auditor` | sonnet | Main loop. Chooses the steps and decides from the reports. |
+| `researcher` | haiku | Reads code, logs, documents, and the vault. Writes context files and the project profile. |
+| `analyst` | sonnet, or opus for important changes | Thinks in one mode: `design` (plan), `review` (faults), `solve` (root cause), `select` (ideas). |
+| `brainstormer` | haiku or sonnet | Gives ideas through one lens: `fast`, `deep`, `web`, or `contrarian`. |
+| `worker` | from the task difficulty | Does one task. Uses GitHub Copilot CLI if the task says so. |
+| `clerk` | haiku | Starts the branch and the session file, runs the checks, commits, and pushes after approval. |
+| `vault-manager` | sonnet | Keeps the Obsidian vault in order. |
+
+The auditor sets the mode, the lens, the model, and the effort in each call.
 
 ## Nested subagents
 
-All subagents except the clerk and vault-manager can send the researcher (haiku) for facts. The researcher has the `vault` skill, so it can also give facts from the vault notes. They cannot send other agents. Each one gives the number of researcher calls in its report, and the auditor logs it.
-In a subagent file, Claude Code ignores the list in `Agent(...)`, so `Agent(researcher)` lets the subagent send any agent. The rule in the body of each agent file is the only limit.
+The analyst, the brainstormer, and the worker can send the researcher for facts. They cannot send other agents. Each one gives the number of researcher calls in its report.
+In a subagent file, Claude Code ignores the list in `Agent(...)`, so `Agent(researcher)` lets the subagent send any agent. The `agent-rules` skill is the only limit.
 
 ## Use
 
@@ -56,16 +72,40 @@ Start the auditor as the main agent:
 claude --agent auditor
 ```
 
+## Sessions
+
+The auditor keeps one session file for each branch. All projects write their session files to one folder, so you can see all sessions in one place.
+
+- The folder is `$SESSIONS_DIR`. If it is not set and the vault is linked, it is `../vault/Agent/sessions`, so Obsidian shows it on your phone. Otherwise, it is `~/.claude/sessions`.
+- The session file is `<project>--<branch>.md`. Its top lines are Status, Goal, and Needs you. Its Done and Decisions lines tell what the agents did and why.
+- A hook in `settings.json` writes `<project>--<branch>.log`, with one line for each agent call. No AI model writes the log.
+- Run `python3 .claude/scripts/sessions.py` from a project root to see all open sessions. Add `--all` to also see the done sessions.
+
+```
+web / export-csv                     WORKING          updated 05:07
+  Goal       Export the monthly report as a CSV file.
+  Running    worker (sonnet:medium) Task 3: write the CSV writer, 6m
+             researcher (haiku:medium) Find the date format rules (from worker), 1m
+  Last       04:56 clerk done in 40s: VERIFY: PASS / COMMIT: 9f2c1ab
+```
+
+If the vault is not linked, the agents write in `~/.claude/sessions`, which is outside the project. Add that folder to `additionalDirectories` in `settings.local.json`, or Claude Code asks for permission.
+
 ## Skills
 
 | Skill | Use |
 |---|---|
+| `agent-rules` | Shared rules for each subagent, with the report style for text that another agent reads. |
 | `writing-style` | Rules for all text that a human reads. |
 | `coding-style` | Rules for code. |
 | `doc-writing` | Rules and section list for project documentation and handover. |
-| `idea-flow` | Two idea rounds, then select ideas, mockups, and approval. |
+| `design` | Analyst mode: write a plan with tasks and difficulties. |
+| `review` | Analyst mode: find the faults of a change. |
+| `select-ideas` | Analyst mode: select the best ideas. |
+| `problem-solving` | 8-step method to solve a problem. Coach mode for a human, agent mode for the analyst. |
+| `copilot` | Worker mode: give the task to GitHub Copilot CLI. |
+| `idea-flow` | One or two idea rounds, then selection, mockups, and approval. |
 | `multi-repo-fault` | Fix one repository first, then copy the fix to the others. |
-| `problem-solving` | 8-step method to solve a problem. Coach mode for a human, agent mode for the `problem-solver` agent. |
 | `vault` | Rules for work on the Obsidian vault. |
 
 ## Vault
@@ -75,7 +115,7 @@ The `vault-manager` agent keeps an Obsidian vault in order. It has five subcomma
 1. Run `.claude/scripts/link-vault.sh [--create] MASTER_VAULT` from the project root.
 2. Ask `vault-manager` to run `first-run`.
 
-The script links the vault folders into `../vault/`. To use another folder, for example in a global `~/.claude` install, set `VAULT_DIR` to an absolute path. It writes `../vault/.gitignore`, so git ignores all notes. It also adds the vault paths and the read-only rules to `settings.json`.
+The script links the vault folders into `../vault/`. To use another folder, for example in a global `~/.claude` install, set `VAULT_DIR` to an absolute path. It writes `../vault/.gitignore`, so git ignores all notes. It also adds the vault paths and the read-only rules to `settings.local.json`, so that git does not see your paths. For a global install, it writes them to `~/.claude/settings.json`.
 
 Two scripts help agents find notes without an LLM:
 

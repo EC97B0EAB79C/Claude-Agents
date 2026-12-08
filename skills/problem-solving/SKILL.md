@@ -16,11 +16,12 @@ If an agent sent you, the agent got the approval. Do not ask again.
 - If the human asks for the answer, give a hint or an example from a different field. Do not solve the problem for the human.
 - Go to the next step only after the human completes the checks of the step.
 
-**Agent mode.** Use it when you work alone, for example as the `problem-solver` agent.
+**Agent mode.** Use it when you work alone, for example as the `analyst` in `solve` mode.
 - Do all the steps yourself. Get the data from files, logs, commands, and tests. Do not guess.
 - Write the source of each fact.
 - If you cannot do a step, write "Open" and the reason in the report.
-- At the end, write the report below.
+- At the end, write the report below to `.claude/context/solve-<short name>.md`.
+- Return only the root cause, the target, and the plan of steps 3 to 5, in 150 words or fewer, with the report path.
 
 ## Rules
 - Do the steps in sequence. Complete each step before you start the next step.
