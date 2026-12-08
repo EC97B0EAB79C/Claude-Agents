@@ -4,3 +4,4 @@ plans/
 context/
 mockups/
 project.md
+__pycache__/
