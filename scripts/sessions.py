@@ -81,7 +81,8 @@ def git_branch(project):
 # Events: prompt, start (an agent call), resume (a SendMessage), launch (the call runs on
 # in the background: the agent field has the agent id), end, and skill (a skill load: the call
 # id of an agent call for a skill that its agent file preloads). In a subagent, more is
-# "from <agent type> @<agent id>".
+# "from <agent type> @<agent id>". The end row and the launch row of an agent call have one more
+# field: the model that ran the call.
 
 
 def read_log(path):
@@ -280,9 +281,9 @@ def result_row(event, rows, call_id):
     label = f"{response.get('agentType') or call_agent(rows, call_id)} @{agent_id}"
     if response.get("status") == "completed":
         run = f"run {duration(response.get('totalDurationMs', 0) / 1000)}"
-        return ["end", call_id, label, run, first_line(response.get("content"))]
+        return ["end", call_id, label, run, first_line(response.get("content")), response.get("resolvedModel", "")]
     if agent_id:
-        return ["launch", call_id, label, "", ""]
+        return ["launch", call_id, label, "", "", response.get("resolvedModel", "")]
     return ["end", call_id, "-", "sent", ""]  # The message went to a session, not to a subagent.
 
 

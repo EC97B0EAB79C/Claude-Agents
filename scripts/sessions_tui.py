@@ -20,7 +20,8 @@ REFRESH_MS = 2000
 NARROW_WIDTH = 100
 STATUS_LOOK = {"waiting for you": ("WAIT", "yellow"), "blocked": ("BLOCK", "red"),
                "working": ("WORK", "green"), "done": ("DONE", "white")}
-FAMILY_COLORS = {"haiku": "cyan", "sonnet": "blue", "opus": "magenta"}
+MODEL_COLORS = {"haiku": "cyan", "sonnet": "blue", "opus": "magenta", "fable": "green"}
+MAX_MODELS = 3  # The Models meter adds the agent time of the other models as "other".
 EVENT_COLORS = {"prompt": "yellow", "start": "green", "resume": "cyan", "end": "white"}
 FILTERS = [None, "waiting for you", "blocked", "working"]
 COLORS = {"black": curses.COLOR_BLACK, "red": curses.COLOR_RED, "green": curses.COLOR_GREEN,
@@ -48,15 +49,24 @@ def agent_calls(rows):
     """Join each start and resume row with its end row. Return one call for each, oldest first."""
     ends = {row[2]: row for row in rows if row[1] == "end"}
     agent_ids = {row[2]: row[3].split(" @")[1] for row in rows if row[1] in ("launch", "end") and " @" in row[3]}
-    calls = []
+    ran_on = {row[2]: field(row, 6) for row in rows if row[1] in ("launch", "end") and field(row, 6)}
+    calls, models = [], {}
     for row in (row for row in rows if row[1] in ("start", "resume")):
         name, _, settings = row[3].partition(" (")
-        end = ends.get(row[2])
-        calls.append(dict(caller_of(row), kind="call", id=row[2], agent=name.split(" @")[0],
-                          agent_id=agent_ids.get(row[2], ""), model=settings.rstrip(")") or "resumed",
+        end, agent_id, settings = ends.get(row[2]), agent_ids.get(row[2], ""), settings.rstrip(")")
+        # A resume runs on the model of the earlier call of its agent. Old logs have no model that ran.
+        model = short_model(ran_on.get(row[2]) or models.get(agent_id) or settings.split(":")[0] or "unknown")
+        models.update({agent_id: model} if agent_id else {})
+        calls.append(dict(caller_of(row), kind="call", id=row[2], agent=name.split(" @")[0], agent_id=agent_id,
+                          model=model, effort=settings.partition(":")[2], resumed=row[1] == "resume",
                           task=row[4], start=sessions.row_time(row), end=end and sessions.row_time(end),
                           failed=field(end or [], 4) in ("failed", "stopped"), result=field(end or [], 5)))
     return calls
+
+
+def short_model(model):
+    """Return haiku, sonnet, opus, or fable for a model id that has one of these names, else the model."""
+    return next((name for name in MODEL_COLORS if name in model), model)
 
 
 def skill_loads(rows):
@@ -86,10 +96,6 @@ def is_running(call):
 
 def run_time(call):
     return (call["end"] or time.time()) - call["start"]
-
-
-def family(model):
-    return next((name for name in FAMILY_COLORS if name in model), "other")
 
 
 def turn_nodes(rows):
@@ -234,8 +240,10 @@ def call_segments(call):
     """Return a mark, the agent in the color of its model, the task, and the run time or result."""
     took = sessions.duration(run_time(call))
     tail = f"  {took}  {call['result']}" if call["end"] else f"  {took}"
-    color = FAMILY_COLORS.get(family(call["model"]), "white")
-    return [call_mark(call), (call["agent"], color + " bold"), (f" ({call['model']}) ", "dim"),
+    color = MODEL_COLORS.get(call["model"], "white")
+    settings = call["model"] + (f":{call['effort']}" if call["effort"] else "")
+    settings += ", resumed" if call["resumed"] else ""
+    return [call_mark(call), (call["agent"], color + " bold"), (f" ({settings}) ", "dim"),
             (call["task"], ""), (tail, "dim")]
 
 
@@ -262,18 +270,28 @@ def header_lines(app, width):
     size = max(min(width // 3, 40), 10)
     counts = Counter(session["status"] for session in app.every)
     calls = [call for s in app.every for call in agent_calls(s["rows"]) if call["start"] >= today_start()]
-    times, running = Counter(), sum(map(is_running, calls))
-    for call in calls:
-        times[family(call["model"])] += run_time(call)
+    running, models = sum(map(is_running, calls)), model_times(calls)
     statuses = " ".join(f"{counts[s]} {text.lower()}" for s, (text, _) in STATUS_LOOK.items() if counts[s])
-    models = "  ".join(f"{name} {sessions.duration(times[name])}" for name in [*FAMILY_COLORS, "other"] if times[name])
+    model_text = "  ".join(f"{name} {sessions.duration(seconds)}" for name, seconds in models)
     status_parts = [(counts[status], color) for status, (_, color) in STATUS_LOOK.items()]
-    model_parts = [(times[name], color) for name, color in FAMILY_COLORS.items()] + [(times["other"], "white")]
+    model_parts = [(seconds, MODEL_COLORS.get(name, "white")) for name, seconds in models]
     return [(align_right(meter("Sessions", status_parts, size) + [(" " + statuses, "")],
                          time.strftime("%H:%M:%S"), width), ""),
             (meter("Agents", [(running, "green"), (len(calls) - running, "white")], size)
              + [(f" {running} running, {len(calls)} calls today", "")], ""),
-            (meter("Models", model_parts, size) + [(" " + models, "")], "")]
+            (meter("Models", model_parts, size) + [(" " + model_text, "")], "")]
+
+
+def model_times(calls):
+    """Return (model, seconds) of agent time for the MAX_MODELS models with the most time, most first.
+    Add the time of the other models as "other"."""
+    times = Counter()
+    for call in calls:
+        times[call["model"]] += run_time(call)
+    ranked = times.most_common()
+    if len(ranked) <= MAX_MODELS:
+        return ranked
+    return ranked[:MAX_MODELS] + [("other", sum(seconds for _, seconds in ranked[MAX_MODELS:]))]
 
 
 def key_bar(app, keys):

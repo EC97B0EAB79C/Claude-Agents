@@ -111,10 +111,10 @@ Run `python3 .claude/scripts/sessions.py tui` to see the sessions full screen, a
 
 The screen has two views:
 - **List**: one row for each session, with the most urgent session at the top. Under each session, a tree shows its agent calls and skill loads since the last prompt. The panel under the list shows the selected session: the goal, what it needs from you, the last result, and the last item of Done and Decisions. If the terminal is narrower than 100 columns, the list shows one card for each session.
-- **Tree rows in the list**: the ST column shows AGENT for a subagent call and SKILL for a skill load. AGENT is white on blue while the agent runs, blue when it is done, and red when it failed. A call that an agent started is under that agent. ▶ shows a running call, ✓ shows a call that is done, and ✗ shows a failed call. ◆ shows a skill under the agent that loaded it. The skills that an agent file preloads are on one line. The color of the agent name shows the model: cyan for haiku, blue for sonnet, and magenta for opus.
+- **Tree rows in the list**: the ST column shows AGENT for a subagent call and SKILL for a skill load. AGENT is white on blue while the agent runs, blue when it is done, and red when it failed. A call that an agent started is under that agent. ▶ shows a running call, ✓ shows a call that is done, and ✗ shows a failed call. ◆ shows a skill under the agent that loaded it. The skills that an agent file preloads are on one line. The color of the agent name shows the model: cyan for haiku, blue for sonnet, magenta for opus, and green for fable. The model is the model that ran the call, also for a call with the default model.
 - **Detail**: the Summary tab shows the Goal, Needs you, Done, Decisions, and Next step sections, and a timeline of your prompts, the agent calls, and the skill loads. The Log tab shows the log rows, the newest first.
 
-The meters at the top show the sessions by status, the agent calls of today, and the agent time of today for each model.
+The meters at the top show the sessions by status, the agent calls of today, and the agent time of today for each model. The Models meter shows the 3 models with the most agent time. It adds the time of all other models as "other".
 
 | Key | Action |
 |-----|--------|
