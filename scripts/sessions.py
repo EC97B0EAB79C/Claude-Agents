@@ -6,11 +6,14 @@ Each session has two files in the sessions folder:
   <project>--<branch>.log  one line for each prompt and each agent call
 The hooks make the session file at the first prompt and keep Status current. The auditor
 writes the Done and Decisions sections. The sessions folder is $SESSIONS_DIR, else
-<vault>/Agent/sessions if the vault is linked, else ~/.claude/sessions.
+<vault>/Agent/sessions if the vault is linked, else ~/.claude/agent-sessions.
+The hooks write each folder that they use to ~/.claude/agent-sessions-folders.txt, so the
+display finds the sessions from any directory.
 
 Usage:
   sessions.py [--all]            show the open sessions; --all also shows the done sessions
   sessions.py --watch [SECONDS]  show the sessions again every 2 seconds, or every SECONDS
+  sessions.py check              show the folders and the hook settings, to find a missing session
   sessions.py path [--branch B]  print the session file of this folder and branch
   sessions.py hook               handle a hook event; Claude Code sends the event on stdin
 """
@@ -30,6 +33,7 @@ OPEN_LIMIT = 2 * 3600  # A call with no end after this long is not shown as runn
 TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
 NOTICE = "Notice: "  # Marks a Needs you line that a notification wrote.
 STATUS_EVENTS = ("UserPromptSubmit", "Stop", "Notification", "SessionEnd")
+REGISTRY = Path.home() / ".claude" / "agent-sessions-folders.txt"
 
 
 def sessions_dir(project):
@@ -38,7 +42,19 @@ def sessions_dir(project):
     vault = Path(os.path.normpath(Path(project, os.environ.get("VAULT_DIR", "../vault"))))
     if (vault / "Agent").is_dir():
         return vault / "Agent" / "sessions"
-    return Path.home() / ".claude" / "sessions"
+    return Path.home() / ".claude" / "agent-sessions"  # Not ~/.claude/sessions: Claude Code uses it.
+
+
+def known_folders():
+    """Return the sessions folders that the hooks wrote to."""
+    return REGISTRY.read_text().splitlines() if REGISTRY.exists() else []
+
+
+def register(folder):
+    folder = str(folder.resolve())
+    if folder not in known_folders():
+        with REGISTRY.open("a") as file:
+            file.write(folder + "\n")
 
 
 def session_path(project, branch=""):
@@ -77,6 +93,8 @@ def row_time(row):
 
 
 def handle_hook(event):
+    if event.get("prompt", "").startswith("<task-notification>"):
+        return  # Claude Code sends the result of a background agent as a prompt. The user did not write it.
     project = os.environ.get("CLAUDE_PROJECT_DIR") or event.get("cwd", ".")
     path = session_path(project)
     title = f"{Path(project).resolve().name} / {git_branch(project) or 'no branch'}"
@@ -84,6 +102,7 @@ def handle_hook(event):
     if event.get("hook_event_name") in STATUS_EVENTS:
         update_status(path, event, title)
     if path.exists():
+        register(path.parent)
         log = path.with_suffix(".log")
         row = call_row(event, read_log(log), project)
         if row:
@@ -234,17 +253,32 @@ def clean(text):
 # Display
 
 
+def display_folders():
+    """Return the folder of this directory and the folders that the hooks wrote to."""
+    folders = [sessions_dir(Path.cwd())]
+    if not os.environ.get("SESSIONS_DIR"):
+        folders += [Path(line) for line in known_folders()]
+    unique = {}
+    for folder in folders:
+        if folder.is_dir():
+            unique.setdefault(folder.resolve(), folder)
+    return list(unique.values())
+
+
 def render(include_done):
-    folder = sessions_dir(Path.cwd())
-    sessions = [read_session(path) for path in sorted(folder.glob("*.md"))]
-    sessions = [s for s in sessions if include_done or s["status"] != "done"]
+    folders = display_folders()
+    where = ", ".join(map(str, folders)) or str(sessions_dir(Path.cwd()))
+    every = [read_session(path) for folder in folders for path in sorted(folder.glob("*.md"))]
+    sessions = [s for s in every if include_done or s["status"] != "done"]
     if not sessions:
-        return f"No open sessions in {folder}\n"
+        done = len(every)
+        hint = f" {done} done: add --all to see them." if done else " Run 'sessions.py check'."
+        return f"No open sessions in {where}.{hint}\n"
     sessions.sort(key=lambda s: (rank(s["status"]), -s["updated"]))
     counts = Counter(s["status"] for s in sessions)
     summary = ", ".join(f"{counts[status]} {status}" for status in sorted(counts, key=rank))
     noun = "session" if len(sessions) == 1 else "sessions"
-    lines = [f"{len(sessions)} {noun} in {folder}: {summary}", ""]
+    lines = [f"{len(sessions)} {noun} in {where}: {summary}", ""]
     for session in sessions:
         lines += session_lines(session) + [""]
     return "\n".join(lines) + "\n"
@@ -260,6 +294,19 @@ def watch(include_done, seconds):
             time.sleep(seconds)
     except KeyboardInterrupt:
         print()
+
+
+def check():
+    """Print the facts that show why a session does not appear."""
+    project = Path.cwd()
+    print(f"Folder for this directory: {sessions_dir(project)}")
+    folders = known_folders()
+    print("Folders that the hooks wrote to:" + ("" if folders else " none. The hooks did not run on this computer."))
+    for folder in folders:
+        print(f"  {folder}: {len(list(Path(folder).glob('*.md')))} session files")
+    for settings in (project / ".claude" / "settings.json", Path.home() / ".claude" / "settings.json"):
+        found = settings.exists() and "sessions.py" in settings.read_text()
+        print(f"Hooks in {settings}: {'yes' if found else 'no'}")
 
 
 def read_session(path):
@@ -330,6 +377,8 @@ def main(args):
         path = session_path(Path.cwd(), args[2] if args[1:2] == ["--branch"] else "")
         path.parent.mkdir(parents=True, exist_ok=True)
         print(path)
+    elif args[:1] == ["check"]:
+        check()
     elif "--watch" in args:
         after = args[args.index("--watch") + 1:][:1]
         watch("--all" in args, int(after[0]) if after and after[0].isdigit() else 2)

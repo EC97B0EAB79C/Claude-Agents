@@ -76,7 +76,7 @@ claude --agent auditor
 
 Each Claude Code session in a project with these files gets a session file, also when you do not use the auditor. All projects write their session files to one folder, so you can see all sessions in one place.
 
-- The folder is `$SESSIONS_DIR`. If it is not set and the vault is linked, it is `../vault/Agent/sessions`, so Obsidian shows it on your phone. Otherwise, it is `~/.claude/sessions`.
+- The folder is `$SESSIONS_DIR`. If it is not set and the vault is linked, it is `../vault/Agent/sessions`, so Obsidian shows it on your phone. Otherwise, it is `~/.claude/agent-sessions`.
 - The session file is `<project>--<branch>.md`. Its top lines are Status, Goal, and Needs you. In auditor sessions, its Done and Decisions lines tell what the agents did and why.
 - Hooks in `settings.json` keep the file current. No AI model runs in them.
 
@@ -89,7 +89,7 @@ Each Claude Code session in a project with these files gets a session file, also
 | PreToolUse (Agent), SubagentStop | Logs the start and the end of each agent call in `<project>--<branch>.log`. |
 
 - If the auditor makes a new branch after the first prompt, the hook moves the session file and its log to the new branch.
-- Run `python3 .claude/scripts/sessions.py` from a project root to see all open sessions. Add `--all` to also see the done sessions.
+- Run `python3 .claude/scripts/sessions.py` to see all open sessions. Add `--all` to also see the done sessions. The hooks write each folder that they use to `~/.claude/agent-sessions-folders.txt`, so the script finds the sessions from any directory.
 - Run `python3 .claude/scripts/sessions.py --watch` to see the sessions in real time. It draws the list again every 2 seconds. Add a number to change the interval, for example `--watch 5`. Press Ctrl+C to stop.
 - The first line of each prompt goes into the session folder. If the folder is in your vault, do not put secrets in prompts.
 
@@ -101,7 +101,18 @@ web / export-csv                     WORKING          updated 05:07
   Last       04:56 clerk done in 40s: VERIFY: PASS / COMMIT: 9f2c1ab
 ```
 
-If the vault is not linked, the agents write in `~/.claude/sessions`, which is outside the project. Add that folder to `additionalDirectories` in `settings.local.json`, or Claude Code asks for permission.
+If the vault is not linked, the agents write in `~/.claude/agent-sessions`, which is outside the project. Add that folder to `additionalDirectories` in `settings.local.json`, or Claude Code asks for permission.
+
+### A session does not show
+
+Run `python3 .claude/scripts/sessions.py check` from the project root. It shows the sessions folder, the folders that the hooks wrote to, and where the hook settings are.
+
+| Cause | What to do |
+|---|---|
+| The session ended, so its Status is done. | Add `--all`. |
+| "Folders that the hooks wrote to: none". The hooks did not run. | Start a new Claude Code session. Claude Code reads the hooks only when a session starts. Run `/hooks` in the session to see them. Make sure that `python3` runs in your shell. |
+| "Hooks in ...: no" for both files. | Use this repository as the `.claude` folder of the project, or as `~/.claude`. Claude Code does not read `settings.json` at the root of a project. |
+| The session runs in the cloud (claude.ai/code). | Its files are in its own container, not on your computer. The script cannot show it. |
 
 ## Skills
 
