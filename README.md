@@ -101,6 +101,28 @@ web / export-csv                     WORKING          updated 05:07
   Last       04:56 clerk done in 40s: VERIFY: PASS / COMMIT: 9f2c1ab
 ```
 
+### Full-screen view
+
+Run `python3 .claude/scripts/sessions.py tui` to see the sessions full screen, as in htop. The screen shows new data every 2 seconds. On Windows, first run `pip install windows-curses`.
+
+The screen has three views:
+- **List**: one row for each session, with the most urgent session at the top. The panel under the list shows the selected session: the goal, what it needs from you, the running agents, the last result, and the last item of Done and Decisions. If the terminal is narrower than 100 columns, the list shows one card for each session.
+- **Tree**: each session with its agent calls since the last prompt. A call that an agent started is under that agent. ▶ shows a running call, and ✓ shows a call that is done. The color of the agent name shows the model: cyan for haiku, blue for sonnet, and magenta for opus.
+- **Detail**: the Summary tab shows the Goal, Needs you, Done, Decisions, and Next step sections, and a timeline of your prompts and the agent calls. The Log tab shows the log rows, the newest first.
+
+The meters at the top show the sessions by status, the agent calls of today, and the agent time of today for each model.
+
+| Key | Action |
+|-----|--------|
+| ↑ ↓, j k, Page Up, Page Down | Select a session. In the detail view, scroll. |
+| Enter | Open the detail view of the selected session. |
+| t | Go between the list and the tree. |
+| Tab | Go between the Summary and Log tabs. |
+| / | Search the title and the goal. Enter keeps the search. Esc clears it. |
+| f | Show only one status. Press again for the next status. |
+| a | Show or hide the done sessions. |
+| Esc, q | Go back. In the list, Esc clears the search and the filter, and q stops the script. |
+
 If the vault is not linked, the agents write in `~/.claude/agent-sessions`, which is outside the project. Add that folder to `additionalDirectories` in `settings.local.json`, or Claude Code asks for permission.
 
 ### A session does not show

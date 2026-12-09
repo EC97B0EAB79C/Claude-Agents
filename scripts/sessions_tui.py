@@ -1,0 +1,480 @@
+#!/usr/bin/env python3
+"""Show the sessions full screen, like htop. Start it with: sessions.py tui
+
+Views: the list of sessions with a panel for the selected session, the agent tree of each
+session, and the detail of one session. In a terminal narrower than NARROW_WIDTH, the list
+shows cards. The data comes from sessions.py; this file only draws it.
+"""
+
+import curses
+import locale
+import os
+import textwrap
+import time
+import unicodedata
+from collections import Counter
+
+import sessions
+
+REFRESH_MS = 2000
+NARROW_WIDTH = 100
+STATUS_LOOK = {"waiting for you": ("WAIT", "yellow"), "blocked": ("BLOCK", "red"),
+               "working": ("WORK", "green"), "done": ("DONE", "white")}
+FAMILY_COLORS = {"haiku": "cyan", "sonnet": "blue", "opus": "magenta"}
+EVENT_COLORS = {"prompt": "yellow", "start": "green", "resume": "cyan", "end": "white"}
+FILTERS = [None, "waiting for you", "blocked", "working"]
+COLORS = {"black": curses.COLOR_BLACK, "red": curses.COLOR_RED, "green": curses.COLOR_GREEN,
+          "yellow": curses.COLOR_YELLOW, "blue": curses.COLOR_BLUE, "magenta": curses.COLOR_MAGENTA,
+          "cyan": curses.COLOR_CYAN, "white": curses.COLOR_WHITE}
+SELECTED, COLUMN_HEADER, KEY = "black on_cyan", "black on_green", "black on_cyan"
+LIST_KEYS = [("Enter", "Detail"), ("t", "Tree"), ("/", "Search"), ("f", "Filter"), ("a", "Done"), ("q", "Quit")]
+TREE_KEYS = [("Enter", "Detail"), ("↑↓", "Session"), ("t", "List"), ("q", "Back")]
+DETAIL_KEYS = [("Tab", "Summary/Log"), ("↑↓", "Scroll"), ("q", "Back")]
+STEPS = {curses.KEY_DOWN: 1, "j": 1, curses.KEY_UP: -1, "k": -1, curses.KEY_NPAGE: 10, curses.KEY_PPAGE: -10}
+
+# A line is (segments, row style). A segment is (text, style). A style is words such as
+# "bold yellow" or "black on_green". A row style colors the full row, for example the selected row.
+BLANK = ([], "")
+
+
+# Data from the session files
+
+
+def field(row, index):
+    return row[index] if len(row) > index else ""
+
+
+def agent_calls(rows):
+    """Join each start and resume row with its end row. Return one call for each, oldest first."""
+    ends = {row[2]: row for row in rows if row[1] == "end"}
+    calls = []
+    for row in (row for row in rows if row[1] in ("start", "resume")):
+        name, _, settings = row[3].partition(" (")
+        end, caller = ends.get(row[2]), field(row, 5)
+        calls.append({"agent": name.split(" @")[0], "model": settings.rstrip(")") or "resumed",
+                      "task": row[4], "caller": caller[5:] if caller.startswith("from ") else "",
+                      "start": sessions.row_time(row), "end": end and sessions.row_time(end),
+                      "result": field(end or [], 5)})
+    return calls
+
+
+def is_running(call):
+    return call["end"] is None and time.time() - call["start"] < sessions.OPEN_LIMIT
+
+
+def run_time(call):
+    return (call["end"] or time.time()) - call["start"]
+
+
+def family(model):
+    return next((name for name in FAMILY_COLORS if name in model), "other")
+
+
+def turn_calls(rows):
+    """Return the calls since the last prompt, and older calls that still run."""
+    prompts = [sessions.row_time(row) for row in rows if row[1] == "prompt"]
+    since = prompts[-1] if prompts else 0
+    return [call for call in agent_calls(rows) if call["start"] >= since or is_running(call)]
+
+
+def call_tree(calls):
+    """Return (prefix, call) pairs in tree order. The parent is the last earlier call of the caller."""
+    nodes, roots = [dict(call, children=[]) for call in calls], []
+    for index, node in enumerate(nodes):
+        parents = [other for other in nodes[:index] if node["caller"] and other["agent"] == node["caller"]]
+        (parents[-1]["children"] if parents else roots).append(node)
+    return flatten({"children": roots}, "", " ")[1:]
+
+
+def flatten(node, prefix, indent):
+    pairs = [(prefix, node)]
+    for number, child in enumerate(node["children"]):
+        last = number == len(node["children"]) - 1
+        pairs += flatten(child, indent + ("└─ " if last else "├─ "), indent + ("   " if last else "│  "))
+    return pairs
+
+
+def section(text, heading):
+    """Return the items of a "## heading" section of the session file."""
+    items, inside = [], False
+    for line in text.splitlines():
+        if line.startswith("## "):
+            inside = line[3:].strip().lower() == heading.lower()
+        elif inside and line.strip():
+            items.append(line.strip().removeprefix("- "))
+    return items
+
+
+def needs_you(session):
+    """Return the Needs you text, or "" when the session needs nothing."""
+    return "" if session["needs"].lower() == "none" else session["needs"]
+
+
+def running_text(call):
+    return f"▶ {call['agent']} {call['task']}  {sessions.duration(run_time(call))}"
+
+
+def today_start():
+    now = time.localtime()
+    return time.mktime((now.tm_year, now.tm_mon, now.tm_mday, 0, 0, 0, 0, 0, -1))
+
+
+# Text and segments
+
+
+def char_width(char):
+    return 2 if unicodedata.east_asian_width(char) in "WF" else 1
+
+
+def cut(text, size):
+    """Return the start of the text that fills at most size columns."""
+    used = 0
+    for index, char in enumerate(text):
+        used += char_width(char)
+        if used > size:
+            return text[:index]
+    return text
+
+
+def fit(text, size):
+    text = cut(text, size)
+    return text + " " * (size - sum(map(char_width, text)))
+
+
+def badge(status):
+    text, color = STATUS_LOOK.get(status, ("?", "white"))
+    return (f" {text:<5} ", f"black on_{color}")
+
+
+def meter(label, parts, size):
+    """Return an htop meter: a label, then one run of bars for each (amount, color) part."""
+    total = sum(amount for amount, _ in parts) or 1
+    bars = [("|" * round(amount / total * size), color) for amount, color in parts]
+    used = sum(len(text) for text, _ in bars)
+    return [(f"{label:<9}[", "cyan bold")] + bars + [(" " * max(size - used, 0) + "]", "")]
+
+
+def align_right(segments, text, width):
+    room = width - 1 - sum(sum(map(char_width, part)) for part, _ in segments) - len(text)
+    return segments + [(" " * room + text, "bold")] if room > 0 else segments
+
+
+def call_segments(call):
+    """Return a mark, the agent in the color of its model, the task, and the run time or result."""
+    running = is_running(call)
+    mark = ("▶ ", "green bold") if running else ("✓ ", "dim") if call["end"] else ("· ", "dim")
+    took = sessions.duration(run_time(call))
+    tail = f"  {took}" if running or not call["end"] else f"  {took}  {call['result']}"
+    color = FAMILY_COLORS.get(family(call["model"]), "white")
+    return [mark, (call["agent"], color + " bold"), (f" ({call['model']}) ", "dim"), (call["task"], ""), (tail, "dim")]
+
+
+def now_segment(session, size):
+    """Return what the session needs, else its running agent, else its last result."""
+    calls = agent_calls(session["rows"])
+    running = [call for call in calls if is_running(call)]
+    ended = [call for call in calls if call["end"]]
+    if needs_you(session):
+        return (fit(needs_you(session), size), "yellow")
+    if running:
+        return (fit(running_text(running[-1]), size), "green")
+    if ended:
+        return (fit(f"{ended[-1]['agent']}: {ended[-1]['result']}", size), "dim")
+    return (fit("", size), "")
+
+
+# Views. Each view returns (top, body, focus, bottom). Only the body scrolls, and the focus
+# range of body lines stays visible.
+
+
+def header_lines(app, width):
+    """Return htop meters: sessions by status, agent calls today, and agent time today by model."""
+    size = max(min(width // 3, 40), 10)
+    counts = Counter(session["status"] for session in app.every)
+    calls = [call for s in app.every for call in agent_calls(s["rows"]) if call["start"] >= today_start()]
+    times, running = Counter(), sum(map(is_running, calls))
+    for call in calls:
+        times[family(call["model"])] += run_time(call)
+    statuses = " ".join(f"{counts[s]} {text.lower()}" for s, (text, _) in STATUS_LOOK.items() if counts[s])
+    models = "  ".join(f"{name} {sessions.duration(times[name])}" for name in [*FAMILY_COLORS, "other"] if times[name])
+    status_parts = [(counts[status], color) for status, (_, color) in STATUS_LOOK.items()]
+    model_parts = [(times[name], color) for name, color in FAMILY_COLORS.items()] + [(times["other"], "white")]
+    return [(align_right(meter("Sessions", status_parts, size) + [(" " + statuses, "")],
+                         time.strftime("%H:%M:%S"), width), ""),
+            (meter("Agents", [(running, "green"), (len(calls) - running, "white")], size)
+             + [(f" {running} running, {len(calls)} calls today", "")], ""),
+            (meter("Models", model_parts, size) + [(" " + models, "")], "")]
+
+
+def key_bar(app, keys):
+    if app.typing:
+        return [([("Search: ", "cyan bold"), (app.query + "▏", "")], "")]
+    segments = [part for key, label in keys for part in ((key, KEY), (f" {label}  ", ""))]
+    shown = [app.status_filter, app.query and f'"{app.query}"', "with done" if app.show_done else ""]
+    return [(segments + [(", ".join(filter(None, shown)), "yellow")], "")]
+
+
+def empty_lines(app):
+    if not app.every:
+        return [([("  No session files found. Run: sessions.py check", "yellow")], "")]
+    return [([("  No sessions to show. Press a to show done sessions, or change f or /.", "")], "")]
+
+
+def wide_list(app, width):
+    goal_width = max(width - 69, 10)
+    head = f"{'':7}{fit(' SESSION', 24)}{fit('GOAL', goal_width)}{fit(' NOW', 31)}   UPD"
+    body = [([badge(s["status"]), (fit(" " + s["title"], 23) + " ", "bold"), (fit(s["goal"], goal_width), ""),
+              (" ", ""), now_segment(s, 30), (sessions.clock(s["updated"])[:5].rjust(6), "dim")],
+             SELECTED if index == app.selected else "") for index, s in enumerate(app.sessions)]
+    panel = panel_lines(app.sessions[app.selected], width) if app.sessions else []
+    focus = (app.selected, app.selected) if app.sessions else None
+    top = header_lines(app, width) + [BLANK, ([(head, "")], COLUMN_HEADER)]
+    return top, body or empty_lines(app), focus, panel + key_bar(app, LIST_KEYS)
+
+
+def panel_lines(session, width):
+    """Return 7 lines about the selected session, for under the wide list."""
+    calls = agent_calls(session["rows"])
+    rows = [("Goal", session["goal"], "")]
+    if needs_you(session):
+        rows.append(("Needs you", needs_you(session), "yellow"))
+    rows += [("Running", running_text(call), "green") for call in calls if is_running(call)]
+    rows += [("Last", f"{c['agent']} done in {sessions.duration(run_time(c))}: {c['result']}", "")
+             for c in [c for c in calls if c["end"]][-1:]]
+    rows += [("Done", item, "") for item in section(session["text"], "Done")[-1:]]
+    rows += [("Decided", item, "") for item in section(session["text"], "Decisions")[-1:]]
+    lines = [([(f"─ {session['title']} " + "─" * width, "dim")], "")]
+    lines += [([(f" {label:<10}", "cyan bold"), (text, style)], "") for label, text, style in rows[:6]]
+    return lines + [BLANK] * (7 - len(lines))
+
+
+def narrow_list(app, width):
+    body, focus = [], None
+    for index, session in enumerate(app.sessions):
+        row_style = SELECTED if index == app.selected else ""
+        if row_style:
+            focus = (len(body), len(body) + 2)
+        body += [([badge(session["status"]), (" " + session["title"], "bold"),
+                   ("  " + sessions.clock(session["updated"]), "dim")], row_style),
+                 ([("   " + session["goal"], "")], row_style),
+                 ([("   ", ""), now_segment(session, width - 4)], row_style), BLANK]
+    return header_lines(app, width) + [BLANK], body or empty_lines(app), focus, key_bar(app, LIST_KEYS)
+
+
+def tree_view(app, width):
+    """Return each session with the tree of its agent calls since the last prompt."""
+    body, focus = [], None
+    for index, session in enumerate(app.sessions):
+        start = len(body)
+        body.append(([badge(session["status"]), (" " + session["title"], "bold"), ("  " + session["goal"], "dim")],
+                     SELECTED if index == app.selected else ""))
+        tree = call_tree(turn_calls(session["rows"]))
+        body += [([(prefix, "dim")] + call_segments(call), "") for prefix, call in tree]
+        body.append(BLANK)
+        if index == app.selected:
+            focus = (start, len(body) - 1)
+    return header_lines(app, width) + [BLANK], body or empty_lines(app), focus, key_bar(app, TREE_KEYS)
+
+
+def detail_view(app, width):
+    session = app.sessions[app.selected]
+    tabs = [(f" {name} ", SELECTED if app.tab == name.lower() else "dim") for name in ("Summary", "Log")]
+    top = [([badge(session["status"]), (" " + session["title"], "bold"),
+             (f"  updated {sessions.clock(session['updated'])}", "dim")], ""),
+           ([tabs[0], (" ", ""), tabs[1]], ""), BLANK]
+    body = summary_lines(session, width) if app.tab == "summary" else log_lines(session["rows"])
+    return top, body, None, key_bar(app, DETAIL_KEYS)
+
+
+def summary_lines(session, width):
+    """Return the goal, what the session needs, the auditor sections, and the timeline."""
+    lines = block("Goal", [session["goal"]], width)
+    lines += block("Needs you", [needs_you(session)] if needs_you(session) else [], width)
+    for heading in ("Done", "Decisions", "Next step"):
+        lines += block(heading, section(session["text"], heading), width)
+    return lines + timeline_lines(session["rows"])
+
+
+def block(heading, items, width):
+    """Return a heading and its items, wrapped to the width. Return no lines for no items."""
+    if not items:
+        return []
+    parts = [part for item in items for part in textwrap.wrap(item, max(width - 5, 20))]
+    return [([(heading, "cyan bold")], "")] + [([("  " + part, "")], "") for part in parts] + [BLANK]
+
+
+def timeline_lines(rows):
+    """Return the prompts and agent calls, oldest first."""
+    calls, lines = iter(agent_calls(rows)), []
+    for row in rows:
+        if row[1] == "prompt":
+            lines.append(([(f"  {row[0][11:16]} ", "dim"), ("you ", "yellow bold"), (row[4], "")], ""))
+        elif row[1] in ("start", "resume"):
+            lines.append(([(f"  {row[0][11:16]} ", "dim")] + call_segments(next(calls)), ""))
+    return [([("Timeline", "cyan bold")], "")] + lines if lines else []
+
+
+def log_lines(rows):
+    """Return the log rows, newest first."""
+    return [([(row[0][5:] + "  ", "dim"), (f"{row[1]:<7}", EVENT_COLORS.get(row[1], "")),
+              ("  ".join(part for part in row[2:] if part.strip("- ")), "")], "") for row in reversed(rows)]
+
+
+def build_screen(app, width):
+    if app.view == "detail" and app.sessions:
+        return detail_view(app, width)
+    if app.view == "tree":
+        return tree_view(app, width)
+    return (narrow_list if width < NARROW_WIDTH else wide_list)(app, width)
+
+
+def compose(screen, height, first):
+    """Return the lines that fill the height, and the scroll position that keeps the focus visible."""
+    top, body, focus, bottom = screen
+    room = max(height - len(top) - len(bottom), 1)
+    if focus:
+        first = max(min(first, focus[0]), focus[1] - room + 1)
+    first = max(0, min(first, len(body) - room))
+    visible = body[first:first + room]
+    return top + visible + [BLANK] * (room - len(visible)) + bottom, first
+
+
+# Screen and keys
+
+
+class App:
+    """The state of the screen: the view, the selected session, and the search."""
+
+    def __init__(self):
+        self.view, self.previous, self.tab = "list", "list", "summary"
+        self.selected, self.first = 0, 0
+        self.show_done, self.query, self.typing, self.status_filter = False, "", False, None
+        self.every, self.sessions = [], []
+
+    def reload(self):
+        """Read the session files again. Keep the same session selected."""
+        path = self.sessions[self.selected]["path"] if self.sessions else None
+        _, self.every, shown = sessions.load_sessions(self.show_done)
+        self.sessions = [session for session in shown if self.matches(session)]
+        paths = [session["path"] for session in self.sessions]
+        self.selected = paths.index(path) if path in paths else min(self.selected, max(len(paths) - 1, 0))
+
+    def matches(self, session):
+        text = f"{session['title']} {session['goal']}".lower()
+        return self.query.lower() in text and self.status_filter in (None, session["status"])
+
+    def handle(self, key):
+        """Change the state for one key. Return False to quit."""
+        if self.typing:
+            self.type_search(key)
+        elif key in ("q", "\x1b") and self.view != "list":
+            self.show(self.previous if self.view == "detail" else "list")
+        elif key == "\x1b" and (self.query or self.status_filter):
+            self.query, self.status_filter = "", None
+        elif key in ("q", "\x1b"):
+            return False
+        elif key in STEPS:
+            self.move(STEPS[key])
+        elif key in ("\n", "\r", curses.KEY_ENTER) and self.sessions and self.view != "detail":
+            self.previous = self.view
+            self.show("detail")
+        elif key in ("t", curses.KEY_F5):
+            self.show("list" if self.view == "tree" else "tree")
+        elif key == "\t" and self.view == "detail":
+            self.tab, self.first = ("log" if self.tab == "summary" else "summary"), 0
+        elif key == "/":
+            self.typing = True
+        elif key == "f":
+            self.status_filter = FILTERS[(FILTERS.index(self.status_filter) + 1) % len(FILTERS)]
+        elif key == "a":
+            self.show_done = not self.show_done
+        return True
+
+    def show(self, view):
+        self.view, self.tab, self.first = view, "summary", 0
+
+    def move(self, step):
+        if self.view == "detail":
+            self.first = max(self.first + step, 0)
+        elif self.sessions:
+            self.selected = max(0, min(self.selected + step, len(self.sessions) - 1))
+
+    def type_search(self, key):
+        if key in ("\n", "\r", curses.KEY_ENTER):
+            self.typing = False
+        elif key == "\x1b":
+            self.typing, self.query = False, ""
+        elif key in ("\x7f", "\b", curses.KEY_BACKSPACE):
+            self.query = self.query[:-1]
+        elif isinstance(key, str) and key.isprintable():
+            self.query += key
+        self.selected = 0
+
+
+def make_style():
+    """Return a function that turns a style such as "bold yellow" into a curses attribute."""
+    pairs = {}
+
+    def style(name):
+        words = name.split()
+        attribute = (curses.A_BOLD if "bold" in words else 0) | (curses.A_DIM if "dim" in words else 0)
+        foreground = next((COLORS[word] for word in words if word in COLORS), -1)
+        background = next((COLORS[word[3:]] for word in words if word.startswith("on_")), -1)
+        if not curses.has_colors():
+            return attribute | (curses.A_REVERSE if background != -1 else 0)
+        if (foreground, background) not in pairs:
+            number = len(pairs) + 1
+            curses.init_pair(number, foreground, background)
+            pairs[(foreground, background)] = curses.color_pair(number)
+        return attribute | pairs[(foreground, background)]
+    return style
+
+
+def paint(window, lines, style):
+    """Draw the lines. Keep the last column empty: curses fails on a write to the last cell."""
+    height, width = window.getmaxyx()
+    window.erase()
+    for y, (segments, row_style) in enumerate(lines[:height]):
+        if row_style:
+            window.addstr(y, 0, " " * (width - 1), style(row_style))
+        x = 0
+        for text, name in segments:
+            text = cut(text, width - 1 - x)
+            window.addstr(y, x, text, style(row_style if row_style and "on_" not in name else name))
+            x += sum(map(char_width, text))
+    window.refresh()
+
+
+def run(window):
+    if curses.has_colors():
+        curses.use_default_colors()
+    try:
+        curses.curs_set(0)
+    except curses.error:
+        pass  # Some terminals cannot hide the cursor.
+    window.timeout(REFRESH_MS)
+    style, app = make_style(), App()
+    while True:
+        app.reload()
+        height, width = window.getmaxyx()
+        lines, app.first = compose(build_screen(app, width), height, app.first)
+        paint(window, lines, style)
+        try:
+            key = window.get_wch()
+        except curses.error:
+            continue  # No key before the timeout: draw again with new data.
+        if not app.handle(key):
+            return
+
+
+def main():
+    locale.setlocale(locale.LC_ALL, "")
+    os.environ.setdefault("ESCDELAY", "25")  # Esc acts after 25 ms, not after the default 1 s.
+    try:
+        curses.wrapper(run)
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

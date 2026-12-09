@@ -13,6 +13,7 @@ display finds the sessions from any directory.
 Usage:
   sessions.py [--all]            show the open sessions; --all also shows the done sessions
   sessions.py --watch [SECONDS]  show the sessions again every 2 seconds, or every SECONDS
+  sessions.py tui                show the sessions full screen, like htop (sessions_tui.py)
   sessions.py check              show the folders and the hook settings, to find a missing session
   sessions.py path [--branch B]  print the session file of this folder and branch
   sessions.py hook               handle a hook event; Claude Code sends the event on stdin
@@ -265,16 +266,26 @@ def display_folders():
     return list(unique.values())
 
 
+def load_sessions(include_done):
+    """Return the folders, all sessions, and the sessions to show, the most urgent first."""
+    folders, every = display_folders(), []
+    for path in (path for folder in folders for path in sorted(folder.glob("*.md"))):
+        try:
+            every.append(read_session(path))
+        except FileNotFoundError:
+            continue  # A hook moved the file after the glob.
+    shown = [s for s in every if include_done or s["status"] != "done"]
+    shown.sort(key=lambda s: (rank(s["status"]), -s["updated"]))
+    return folders, every, shown
+
+
 def render(include_done):
-    folders = display_folders()
+    folders, every, sessions = load_sessions(include_done)
     where = ", ".join(map(str, folders)) or str(sessions_dir(Path.cwd()))
-    every = [read_session(path) for folder in folders for path in sorted(folder.glob("*.md"))]
-    sessions = [s for s in every if include_done or s["status"] != "done"]
     if not sessions:
         done = len(every)
         hint = f" {done} done: add --all to see them." if done else " Run 'sessions.py check'."
         return f"No open sessions in {where}.{hint}\n"
-    sessions.sort(key=lambda s: (rank(s["status"]), -s["updated"]))
     counts = Counter(s["status"] for s in sessions)
     summary = ", ".join(f"{counts[status]} {status}" for status in sorted(counts, key=rank))
     noun = "session" if len(sessions) == 1 else "sessions"
@@ -314,6 +325,8 @@ def read_session(path):
     lines, header = text.splitlines(), read_header(text)
     log = path.with_suffix(".log")
     return {
+        "path": path,
+        "text": text,
         "title": lines[0].lstrip("# ") if lines else path.stem,
         "status": header.get("status", "unknown").lower(),
         "goal": header.get("goal", ""),
@@ -379,6 +392,12 @@ def main(args):
         print(path)
     elif args[:1] == ["check"]:
         check()
+    elif args[:1] == ["tui"]:
+        try:
+            import sessions_tui
+        except ImportError as error:  # Python on Windows has no curses module.
+            sys.exit(f"{error}. On Windows, run: pip install windows-curses")
+        sessions_tui.main()
     elif "--watch" in args:
         after = args[args.index("--watch") + 1:][:1]
         watch("--all" in args, int(after[0]) if after and after[0].isdigit() else 2)
