@@ -207,7 +207,8 @@ def call_mark(call):
 
 def node_segments(node):
     if node["kind"] == "skill":
-        return [("◆ ", "yellow"), (node["skill"], "yellow bold"), (f"  {node['detail']}" * bool(node["detail"]), "dim")]
+        detail = f"  {node['detail']}" if node["detail"] else ""
+        return [("◆ ", "yellow"), (node["skill"], "yellow bold"), (detail, "dim")]
     return call_segments(node)
 
 
@@ -273,8 +274,8 @@ def empty_lines(app):
 
 def wide_list(app, width):
     goal_width = max(width - 69, 10)
-    head = f"{'':7}{fit(' SESSION', 24)}{fit('GOAL', goal_width)}{fit(' NOW', 31)}   UPD"
-    body = [([badge(s["status"]), (fit(" " + s["title"], 23) + " ", "bold"), (fit(s["goal"], goal_width), ""),
+    head = f"{'':7}{fit(' SESSION', 24)}{fit('NAME', goal_width)}{fit(' NOW', 31)}   UPD"
+    body = [([badge(s["status"]), (fit(" " + s["title"], 23) + " ", "bold"), (fit(sessions.label(s), goal_width), ""),
               (" ", ""), now_segment(s, 30), (sessions.clock(s["updated"])[:5].rjust(6), "dim")],
              SELECTED if index == app.selected else "") for index, s in enumerate(app.sessions)]
     panel = panel_lines(app.sessions[app.selected], width) if app.sessions else []
@@ -294,7 +295,7 @@ def panel_lines(session, width):
               f"{c['result']}", "red" if c["failed"] else "") for c in [c for c in calls if c["end"]][-1:]]
     rows += [("Done", item, "") for item in section(session["text"], "Done")[-1:]]
     rows += [("Decided", item, "") for item in section(session["text"], "Decisions")[-1:]]
-    lines = [([(f"─ {session['title']} " + "─" * width, "dim")], "")]
+    lines = [([(f"─ {sessions.label(session)}  {session['title']} " + "─" * width, "dim")], "")]
     lines += [([(f" {label:<10}", "cyan bold"), (text, style)], "") for label, text, style in rows[:6]]
     return lines + [BLANK] * (7 - len(lines))
 
@@ -307,7 +308,7 @@ def narrow_list(app, width):
             focus = (len(body), len(body) + 2)
         body += [([badge(session["status"]), (" " + session["title"], "bold"),
                    ("  " + sessions.clock(session["updated"]), "dim")], row_style),
-                 ([("   " + session["goal"], "")], row_style),
+                 ([("   " + sessions.label(session), "")], row_style),
                  ([("   ", ""), now_segment(session, width - 4)], row_style), BLANK]
     return header_lines(app, width) + [BLANK], body or empty_lines(app), focus, key_bar(app, LIST_KEYS)
 
@@ -317,8 +318,8 @@ def tree_view(app, width):
     body, focus = [], None
     for index, session in enumerate(app.sessions):
         start = len(body)
-        body.append(([badge(session["status"]), (" " + session["title"], "bold"), ("  " + session["goal"], "dim")],
-                     SELECTED if index == app.selected else ""))
+        header = [badge(session["status"]), (" " + session["title"], "bold"), ("  " + sessions.label(session), "dim")]
+        body.append((header, SELECTED if index == app.selected else ""))
         tree = call_tree(turn_nodes(session["rows"]))
         body += [([(prefix, "dim")] + node_segments(node), "") for prefix, node in tree]
         body.append(BLANK)
@@ -330,7 +331,7 @@ def tree_view(app, width):
 def detail_view(app, width):
     session = app.sessions[app.selected]
     tabs = [(f" {name} ", SELECTED if app.tab == name.lower() else "dim") for name in ("Summary", "Log")]
-    top = [([badge(session["status"]), (" " + session["title"], "bold"),
+    top = [([badge(session["status"]), (" " + sessions.label(session), "bold"), (f"  {session['title']}", ""),
              (f"  updated {sessions.clock(session['updated'])}", "dim")], ""),
            ([tabs[0], (" ", ""), tabs[1]], ""), BLANK]
     body = summary_lines(session, width) if app.tab == "summary" else log_lines(session["rows"])
@@ -414,7 +415,7 @@ class App:
         self.selected = paths.index(path) if path in paths else min(self.selected, max(len(paths) - 1, 0))
 
     def matches(self, session):
-        text = f"{session['title']} {session['goal']}".lower()
+        text = f"{session['title']} {session['name']} {session['goal']}".lower()
         return self.query.lower() in text and self.status_filter in (None, session["status"])
 
     def handle(self, key):

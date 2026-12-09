@@ -77,13 +77,13 @@ claude --agent auditor
 Each Claude Code session in a project with these files gets a session file, also when you do not use the auditor. All projects write their session files to one folder, so you can see all sessions in one place.
 
 - The folder is `$SESSIONS_DIR`. If it is not set and the vault is linked, it is `../vault/Agent/sessions`, so Obsidian shows it on your phone. Otherwise, it is `~/.claude/agent-sessions`.
-- The session file is `<project>--<branch>.md`. Its top lines are Status, Goal, and Needs you. In auditor sessions, its Done and Decisions lines tell what the agents did and why.
+- The session file is `<project>--<branch>.md`. Its top lines are Status, Goal, Needs you, and Name. Name is the session name: the name that you set with `/rename`, else the name that Claude Code makes. The displays show the Name in place of the Goal. If a session has no name yet, they show the Goal. In auditor sessions, its Done and Decisions lines tell what the agents did and why.
 - Hooks in `settings.json` keep the file current. No AI model runs in them.
 
 | Hook event | What the hook does |
 |---|---|
-| UserPromptSubmit | Makes the session file at the first prompt, with the prompt as the Goal. Sets Status to working. Logs the prompt. |
-| Stop | Sets Status to waiting for you when Claude finishes its turn. |
+| UserPromptSubmit | Makes the session file at the first prompt, with the prompt as the Goal. Sets Status to working. Logs the prompt. Writes the session name from the end of the transcript. |
+| Stop | Sets Status to waiting for you when Claude finishes its turn. Writes the session name. |
 | PermissionRequest, Notification, PreToolUse (AskUserQuestion) | Sets Status to waiting for you, and writes the question in Needs you, for example `Notice: worker asks: allow Bash? npm test`. |
 | SessionEnd | Sets Status to done. For an auditor session with open work, it asks you to continue in a new session. Logs an end for each open agent call. |
 | PreToolUse, PostToolUse, PostToolUseFailure (Agent, SendMessage) | Logs the start and the end of each agent call in `<project>--<branch>.log`. For a background call or a resume, PostToolUse logs the agent id. |

@@ -2,7 +2,7 @@
 """Show the Claude Code sessions of all projects, and keep their status with hooks.
 
 Each session has two files in the sessions folder:
-  <project>--<branch>.md   the session file: Status, Goal, and Needs you, then the auditor sections
+  <project>--<branch>.md   the session file: Status, Goal, Needs you, and Name, then the auditor sections
   <project>--<branch>.log  one line for each prompt and each agent call
 The hooks make the session file at the first prompt and keep Status current. The auditor
 writes the Done and Decisions sections. The sessions folder is $SESSIONS_DIR, else
@@ -37,6 +37,7 @@ STATUS_EVENTS = ("UserPromptSubmit", "Stop", "Notification", "SessionEnd", "Perm
                  "PreToolUse", "PostToolUse", "PostToolUseFailure")
 AGENT_TOOLS = ("Agent", "Task", "SendMessage")
 REGISTRY = Path.home() / ".claude" / "agent-sessions-folders.txt"
+TAIL_BYTES = 1024 * 1024  # Claude Code writes the session name again near the end of the transcript.
 
 
 def sessions_dir(project):
@@ -133,6 +134,8 @@ def update_status(path, event, title):
     changes = {"Session": event.get("session_id", "")}
     if name == "UserPromptSubmit" and not (by_auditor and status == "done"):
         changes.update({"Status": "working", "Needs you": "none"})
+    if name in ("UserPromptSubmit", "Stop") and session_name(event.get("transcript_path")):
+        changes["Name"] = clean(session_name(event["transcript_path"]))
     if name == "Stop" and status == "working":
         changes["Status"] = "waiting for you"
     if name == "Stop" and needs.startswith(NOTICE):
@@ -147,6 +150,24 @@ def update_status(path, event, title):
     if name == "SessionEnd" and by_auditor and status == "working":
         changes.update({"Status": "waiting for you", "Needs you": "The session ended. Say continue in a new session."})
     write_header(path, changes)
+
+
+def session_name(transcript):
+    """Return the session name from the end of the transcript: the /rename name, else the name that
+    Claude Code made. Return "" if the session has no name yet."""
+    if not transcript or not Path(transcript).is_file():
+        return ""
+    with open(transcript, "rb") as file:
+        file.seek(max(0, file.seek(0, 2) - TAIL_BYTES))
+        lines = file.read().decode("utf-8", "replace").splitlines()
+    names = {}
+    for line in (line for line in lines if '"custom-title"' in line or '"ai-title"' in line):
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue  # The first line of the tail can be a part of a line.
+        names[entry.get("type")] = entry.get("customTitle") or entry.get("aiTitle") or ""
+    return names.get("custom-title") or names.get("ai-title", "")
 
 
 def question(event):
@@ -413,6 +434,7 @@ def read_session(path):
         "title": lines[0].lstrip("# ") if lines else path.stem,
         "status": header.get("status", "unknown").lower(),
         "goal": header.get("goal", ""),
+        "name": header.get("name", ""),
         "needs": header.get("needs you", "none"),
         "rows": read_log(log),
         "updated": max(p.stat().st_mtime for p in (path, log) if p.exists()),
@@ -422,7 +444,7 @@ def read_session(path):
 def session_lines(session):
     status, rows = session["status"], session["rows"]
     lines = [f"{session['title']:<36} {paint(f'{status.upper():<16}', status)} updated {clock(session['updated'])}",
-             f"  {'Goal':<10} {session['goal']}"]
+             f"  {'Name' if session['name'] else 'Goal':<10} {label(session)}"]
     if session["needs"].lower() != "none":
         lines.append(f"  {'Needs you':<10} {session['needs']}")
     prompts = [row for row in rows if row[1] == "prompt"]
@@ -430,8 +452,9 @@ def session_lines(session):
         lines.append(f"  {'Asked':<10} {clock(row_time(prompts[-1]))} {prompts[-1][4]}")
     running = [row for row in open_calls(rows) if time.time() - row_time(row) < OPEN_LIMIT]
     for index, row in enumerate(running):
-        label, caller = "Running" if index == 0 else "", f" ({row[5].split(' @')[0]})" if row[5:] and row[5] else ""
-        lines.append(f"  {label:<10} {row[3].split(' @')[0]} {row[4]}{caller}, {duration(time.time() - row_time(row))}")
+        heading, caller = "Running" if index == 0 else "", f" ({row[5].split(' @')[0]})" if row[5:] and row[5] else ""
+        took = duration(time.time() - row_time(row))
+        lines.append(f"  {heading:<10} {row[3].split(' @')[0]} {row[4]}{caller}, {took}")
     ends = [row for row in rows if row[1] == "end"]
     if ends:
         last = ends[-1]
@@ -441,6 +464,11 @@ def session_lines(session):
     if status == "working" and not running and idle > IDLE_WARNING:
         lines.append(f"  {'Note':<10} no change for {duration(idle)}. Is the session still open?")
     return lines
+
+
+def label(session):
+    """Return the session name, or the Goal if the session has no name yet."""
+    return session["name"] or session["goal"]
 
 
 def rank(status):
