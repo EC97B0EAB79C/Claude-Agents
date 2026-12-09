@@ -1,4 +1,19 @@
 {
+  "permissions": {
+    "ask": [
+      "Bash(git push *)"
+    ],
+    "deny": [
+      "Bash(git push --force*)",
+      "Bash(git push -f*)",
+      "Bash(git push * --force*)",
+      "Bash(git push * -f*)",
+      "Bash(git push * main)",
+      "Bash(git push * master)",
+      "Bash(git push *:main)",
+      "Bash(git push *:master)"
+    ]
+  },
   "hooks": {
     "PreToolUse": [
       {
@@ -7,6 +22,16 @@
           {
             "type": "command",
             "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/scripts/sessions.py\"; [ -f \"$f\" ] || f=\"$HOME/.claude/scripts/sessions.py\"; python3 \"$f\" hook"
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "if": "Bash(git commit *)",
+            "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/scripts/check-secrets.py\"; [ -f \"$f\" ] || f=\"$HOME/.claude/scripts/check-secrets.py\"; python3 \"$f\""
           }
         ]
       }

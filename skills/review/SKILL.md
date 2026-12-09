@@ -3,17 +3,14 @@ name: review
 description: Analyst mode review. Check one change against its goal, limits, and done condition, and report the real faults.
 ---
 # Review
+Check one change against its goal, its limits, and its done condition. The auditor gives these and the diff command. Read the diff, the changed files, and the code that uses them.
 
-## Procedure
-1. Read the goal, the limits, the done condition, and the diff command from the auditor.
-2. Run the diff command to see the change.
-3. Read the changed files and the code that uses them.
-4. Check these items:
-   - The change does the goal and meets the done condition.
-   - The change obeys **Limits**, CLAUDE.md, and the project rules.
-   - If the project rules say that a file is shared between repositories, the copies are the same.
-5. The clerk already checked the files, the private data, and the tests. Run a test only if you need it to prove a fault.
-6. Report in the report format.
+Check these items:
+- The change does the goal and meets the done condition.
+- The change obeys **Limits**, CLAUDE.md, and the project rules.
+- If the project rules say that a file is shared between repositories, the copies are the same.
+
+The worker ran the checks of each task, the auditor ran the full tests, and a hook looks for secrets at each commit. Run a test only if you need it to prove a fault.
 
 ## Report format
 - **Result**: PASS or FAIL. The result is FAIL if there is one or more BLOCKER.

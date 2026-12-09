@@ -1,18 +1,17 @@
 # Claude-Agents
 
-A set of Claude Code agents and skills. The main agent, the auditor, runs the main loop. A cheap agent reads large files. The other subagents think and work in their own context. Each subagent returns a short report, so the context of the auditor stays small.
+A set of Claude Code agents and skills. The main agent, the auditor, runs the main loop and the git operations. It reads small files itself, and a cheap agent reads large files. The other subagents think and work in their own context. Each subagent returns a short report, so the context of the auditor stays small.
 
 Clone this repository as the `.claude` folder of a project.
 
 ```mermaid
 flowchart TD
-    user(["User request"]) --> auditor["<b>auditor</b> (sonnet)<br/>keeps the loop and decides"]
+    user(["User request"]) --> auditor["<b>auditor</b> (sonnet)<br/>keeps the loop, decides, runs git"]
 
     researcher["<b>researcher</b> (haiku)<br/>reads large files, writes context files"]
     brainstormer["<b>brainstormer</b><br/>lens: fast, deep, web, contrarian"]
     analyst["<b>analyst</b> (sonnet or opus)<br/>mode: design, review, solve, select"]
     worker["<b>worker</b> (haiku or sonnet)<br/>changes code and documents"]
-    clerk["<b>clerk</b> (haiku)<br/>start, verify, commit, push"]
     vaultManager["<b>vault-manager</b><br/>writes notes"]
     context[(".claude/context/<br/>large facts")]
     session[("session file and log<br/>for the user")]
@@ -21,15 +20,13 @@ flowchart TD
     auditor -->|topic| brainstormer
     auditor -->|mode and goal| analyst
     auditor -->|task| worker
-    auditor -.->|operations| clerk
     auditor -.->|note| vaultManager
 
     researcher -->|writes| context
     brainstormer -->|writes ideas| context
     context -->|read| analyst
     context -->|read| worker
-    auditor -->|edits| session
-    clerk -->|starts| session
+    auditor -->|writes| session
 
     researcher -->|short facts| auditor
     analyst -->|short result| auditor
@@ -38,23 +35,23 @@ flowchart TD
 
 ## The main loop
 
-1. The auditor reads only its own state: the session file, the plan files, and `.claude/project.md`.
+1. The auditor reads small things itself: a few files, `git log`, or an `rg` search. It sends a subagent only when that saves tokens, because each call costs a cold start and a report.
 2. The researcher (haiku) reads large files and returns 150 words or fewer. It writes the long facts to `.claude/context/<name>.md`.
 3. The auditor gives the path of a context file to the next agent. It does not copy the content.
 4. The analyst and the worker think and work in their own context. They return a short report.
-5. For a fault, the auditor sends the fault to the same worker with `SendMessage`. The worker keeps its context.
-6. The clerk runs VERIFY and COMMIT in one message. The full tests run once at the end of a plan, or for each important change.
+5. The worker runs the checks of its task. The auditor accepts its check results and commits the task.
+6. For a fault, the auditor sends the fault to the same worker with `SendMessage`. The worker keeps its context.
+7. After the last task, the auditor runs the full tests one time. For an important change, the analyst reviews the full diff one time.
 
 ## Agents
 
 | Agent | Model | Job |
 |---|---|---|
-| `auditor` | sonnet | Main loop. Chooses the steps and decides from the reports. |
+| `auditor` | sonnet | Main loop. Chooses the steps, decides from the reports, and runs the git operations: start, commit, final check, and push after approval. |
 | `researcher` | haiku | Reads code, logs, documents, and the vault. Writes context files and the project profile. |
 | `analyst` | sonnet, or opus for important changes | Thinks in one mode: `design` (plan), `review` (faults), `solve` (root cause), `select` (ideas). |
 | `brainstormer` | haiku or sonnet | Gives ideas through one lens: `fast`, `deep`, `web`, or `contrarian`. |
 | `worker` | from the task difficulty | Does one task. Uses GitHub Copilot CLI if the task says so. |
-| `clerk` | haiku | Starts the branch and the session file, runs the checks, commits, and pushes after approval. |
 | `vault-manager` | sonnet | Keeps the Obsidian vault in order. |
 
 The auditor sets the mode, the lens, the model, and the effort in each call.
@@ -90,7 +87,9 @@ Each Claude Code session in a project with these files gets a session file, also
 | PreToolUse (Skill) | Logs each skill load. For each agent call, the hook also logs the skills that the agent file preloads. |
 | PostToolUse, PostToolUseFailure (all tools) | After you answer a question, sets Status back to working when the agent that asked uses a tool again. The hook takes approximately 35 ms for each tool call. |
 | SubagentStop | Logs the end of a background call or a resume. The hook finds the call by the agent id. |
+| PreToolUse (Bash, `git commit`) | `check-secrets.py` stops a commit if an added line looks like a key, a token, or a password. It is in all sessions, also without the auditor. |
 
+- `settings.json` also has permission rules for all sessions: Claude Code asks you before each `git push`, and it blocks force-push and a push to `main` or `master`.
 - Claude Code reads the hooks only when a session starts. After you change `settings.json`, start a new session.
 - If the auditor makes a new branch after the first prompt, the hook moves the session file and its log to the new branch.
 - Run `python3 .claude/scripts/sessions.py` to see all open sessions. Add `--all` to also see the done sessions. The hooks write each folder that they use to `~/.claude/agent-sessions-folders.txt`, so the script finds the sessions from any directory.
@@ -102,7 +101,7 @@ web / export-csv                     WORKING          updated 05:07
   Goal       Export the monthly report as a CSV file.
   Running    worker (sonnet:medium) Task 3: write the CSV writer, 6m
              researcher (haiku:medium) Find the date format rules (from worker), 1m
-  Last       04:56 clerk done in 40s: VERIFY: PASS / COMMIT: 9f2c1ab
+  Last       04:56 worker done in 3m: Status: DONE
 ```
 
 ### Full-screen view

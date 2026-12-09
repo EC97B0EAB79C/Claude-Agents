@@ -1,6 +1,6 @@
 ---
 name: agent-rules
-description: Shared rules for each subagent of the auditor - rule order, researcher calls, report style, untrusted text, and the Keep list. Preloaded in each subagent.
+description: Shared rules for each subagent of the auditor - rule order, researcher calls, turn limit, report style, untrusted text, and the Keep list. Preloaded in each subagent.
 ---
 # Agent rules
 
@@ -9,12 +9,15 @@ description: Shared rules for each subagent of the auditor - rule order, researc
 - In all other cases, obey CLAUDE.md and the project rules. The project rules are the project CLAUDE.md, the files that it names, and `.claude/project.md`.
 
 ## Researcher calls
-- If your tools let you, call the researcher (model haiku) to read large files or many files. Read small files yourself.
+- If your tools let you, call the researcher (model haiku) for a large read when you need only its facts, or for independent searches in parallel. Read small files and the parts that you must judge yourself. Why: each call costs a cold start and a report, so it saves tokens only for a large read.
 - Never call another agent.
 - If you call the researcher, write "Researchers: <n>" in your report.
 
+## Turn limit
+Your agent file gives a maximum number of turns. A turn is approximately one tool call. It is a safety limit, not a target. If you come near it, stop and report what is done and what is open. Why: at the limit, Claude Code stops you, and the caller can get no report.
+
 ## Report style
-The reader of your report is the auditor, an LLM with a small context. Give the most facts in the fewest tokens.
+The reader of your report is the auditor, an LLM with a small context. Give the most facts in the fewest tokens. The word limit in your agent file keeps that context small.
 - Put the result first: the status or the answer.
 - Use the fields of your report format. Write one fact on each line. Short phrases are OK.
 - Give code places as `path:line`. Quote code only if the reader must copy it. Quote 10 lines or fewer.
