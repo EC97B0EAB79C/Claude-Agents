@@ -84,9 +84,11 @@ Each Claude Code session in a project with these files gets a session file, also
 |---|---|
 | UserPromptSubmit | Makes the session file at the first prompt, with the prompt as the Goal. Sets Status to working. Logs the prompt. |
 | Stop | Sets Status to waiting for you when Claude finishes its turn. |
-| Notification | Sets Status to waiting for you, and writes the permission question in Needs you. |
+| PermissionRequest, Notification, PreToolUse (AskUserQuestion) | Sets Status to waiting for you, and writes the question in Needs you, for example `Notice: worker asks: allow Bash? npm test`. |
 | SessionEnd | Sets Status to done. For an auditor session with open work, it asks you to continue in a new session. Logs an end for each open agent call. |
 | PreToolUse, PostToolUse, PostToolUseFailure (Agent, SendMessage) | Logs the start and the end of each agent call in `<project>--<branch>.log`. For a background call or a resume, PostToolUse logs the agent id. |
+| PreToolUse (Skill) | Logs each skill load. For each agent call, the hook also logs the skills that the agent file preloads. |
+| PostToolUse, PostToolUseFailure (all tools) | After you answer a question, sets Status back to working when the agent that asked uses a tool again. The hook takes approximately 35 ms for each tool call. |
 | SubagentStop | Logs the end of a background call or a resume. The hook finds the call by the agent id. |
 
 - Claude Code reads the hooks only when a session starts. After you change `settings.json`, start a new session.
@@ -109,8 +111,8 @@ Run `python3 .claude/scripts/sessions.py tui` to see the sessions full screen, a
 
 The screen has three views:
 - **List**: one row for each session, with the most urgent session at the top. The panel under the list shows the selected session: the goal, what it needs from you, the running agents, the last result, and the last item of Done and Decisions. If the terminal is narrower than 100 columns, the list shows one card for each session.
-- **Tree**: each session with its agent calls since the last prompt. A call that an agent started is under that agent. ▶ shows a running call, and ✓ shows a call that is done. The color of the agent name shows the model: cyan for haiku, blue for sonnet, and magenta for opus.
-- **Detail**: the Summary tab shows the Goal, Needs you, Done, Decisions, and Next step sections, and a timeline of your prompts and the agent calls. The Log tab shows the log rows, the newest first.
+- **Tree**: each session with its agent calls since the last prompt. A call that an agent started is under that agent. ▶ shows a running call, ✓ shows a call that is done, and ✗ shows a failed call. ◆ shows a skill under the agent that loaded it. The skills that an agent file preloads are on one line. The color of the agent name shows the model: cyan for haiku, blue for sonnet, and magenta for opus.
+- **Detail**: the Summary tab shows the Goal, Needs you, Done, Decisions, and Next step sections, and a timeline of your prompts, the agent calls, and the skill loads. The Log tab shows the log rows, the newest first.
 
 The meters at the top show the sessions by status, the agent calls of today, and the agent time of today for each model.
 

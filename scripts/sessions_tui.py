@@ -47,15 +47,37 @@ def field(row, index):
 def agent_calls(rows):
     """Join each start and resume row with its end row. Return one call for each, oldest first."""
     ends = {row[2]: row for row in rows if row[1] == "end"}
+    agent_ids = {row[2]: row[3].split(" @")[1] for row in rows if row[1] in ("launch", "end") and " @" in row[3]}
     calls = []
     for row in (row for row in rows if row[1] in ("start", "resume")):
         name, _, settings = row[3].partition(" (")
-        end, caller = ends.get(row[2]), field(row, 5)
-        calls.append({"agent": name.split(" @")[0], "model": settings.rstrip(")") or "resumed",
-                      "task": row[4], "caller": caller[5:] if caller.startswith("from ") else "",
-                      "start": sessions.row_time(row), "end": end and sessions.row_time(end),
-                      "failed": field(end or [], 4) in ("failed", "stopped"), "result": field(end or [], 5)})
+        end = ends.get(row[2])
+        calls.append(dict(caller_of(row), kind="call", id=row[2], agent=name.split(" @")[0],
+                          agent_id=agent_ids.get(row[2], ""), model=settings.rstrip(")") or "resumed",
+                          task=row[4], start=sessions.row_time(row), end=end and sessions.row_time(end),
+                          failed=field(end or [], 4) in ("failed", "stopped"), result=field(end or [], 5)))
     return calls
+
+
+def skill_loads(rows):
+    """Return one node for each skill load, and one node for the preloaded skills of each call."""
+    nodes, preloaded = [], {}
+    for row in (row for row in rows if row[1] == "skill"):
+        if row[4] == "preloaded" and row[2] in preloaded:
+            preloaded[row[2]]["skill"] += ", " + row[3]
+            continue
+        node = dict(caller_of(row), kind="skill", skill=row[3], detail=row[4], start=sessions.row_time(row),
+                    call=row[2] if row[4] == "preloaded" else "")
+        nodes.append(node)
+        preloaded.update({row[2]: node} if node["call"] else {})
+    return nodes
+
+
+def caller_of(row):
+    """Return the caller agent type and agent id of a row, from "from worker @a1b2"."""
+    caller = field(row, 5)
+    agent, _, agent_id = caller[5:].partition(" @") if caller.startswith("from ") else ("", "", "")
+    return {"caller": agent, "caller_id": agent_id}
 
 
 def is_running(call):
@@ -70,22 +92,35 @@ def family(model):
     return next((name for name in FAMILY_COLORS if name in model), "other")
 
 
-def turn_calls(rows):
-    """Return the calls since the last prompt, and older calls that still run."""
+def turn_nodes(rows):
+    """Return the calls and skills since the last prompt, and older calls that still run, oldest first."""
     prompts = [sessions.row_time(row) for row in rows if row[1] == "prompt"]
     since = prompts[-1] if prompts else 0
-    return [call for call in agent_calls(rows) if call["start"] >= since or is_running(call)]
+    calls = [call for call in agent_calls(rows) if call["start"] >= since or is_running(call)]
+    shown = {call["id"] for call in calls}
+    skills = [skill for skill in skill_loads(rows) if skill["start"] >= since or skill["call"] in shown]
+    return sorted(calls + skills, key=lambda node: node["start"])
 
 
-def call_tree(calls):
-    """Return (prefix, call) pairs in tree order. The parent is the last earlier call of the caller
-    agent that still ran when the call started."""
-    nodes, roots = [dict(call, children=[]) for call in calls], []
+def call_tree(nodes):
+    """Return (prefix, node) pairs in tree order. Each node is under the last call that can have made it."""
+    nodes, roots = [dict(node, children=[]) for node in nodes], []
     for index, node in enumerate(nodes):
-        parents = [other for other in nodes[:index] if node["caller"] and other["agent"] == node["caller"]
-                   and (other["end"] is None or other["end"] >= node["start"])]
+        parents = [other for other in nodes[:index] if made_by(other, node)]
         (parents[-1]["children"] if parents else roots).append(node)
     return flatten({"children": roots}, "", " ")[1:]
+
+
+def made_by(call, node):
+    """Say if the call can have made the node: for preloaded skills, the call with their call id;
+    else a call of the caller agent that ran then and has no other agent id."""
+    if call["kind"] != "call":
+        return False
+    if node.get("call"):
+        return call["id"] == node["call"]
+    same_id = not node["caller_id"] or call["agent_id"] in ("", node["caller_id"])
+    running = call["end"] is None or call["end"] >= node["start"]
+    return bool(node["caller"]) and call["agent"] == node["caller"] and same_id and running
 
 
 def flatten(node, prefix, indent):
@@ -170,12 +205,19 @@ def call_mark(call):
     return ("✗ ", "red bold") if call["failed"] else ("✓ ", "dim")
 
 
+def node_segments(node):
+    if node["kind"] == "skill":
+        return [("◆ ", "yellow"), (node["skill"], "yellow bold"), (f"  {node['detail']}" * bool(node["detail"]), "dim")]
+    return call_segments(node)
+
+
 def call_segments(call):
     """Return a mark, the agent in the color of its model, the task, and the run time or result."""
     took = sessions.duration(run_time(call))
     tail = f"  {took}  {call['result']}" if call["end"] else f"  {took}"
     color = FAMILY_COLORS.get(family(call["model"]), "white")
-    return [call_mark(call), (call["agent"], color + " bold"), (f" ({call['model']}) ", "dim"), (call["task"], ""), (tail, "dim")]
+    return [call_mark(call), (call["agent"], color + " bold"), (f" ({call['model']}) ", "dim"),
+            (call["task"], ""), (tail, "dim")]
 
 
 def now_segment(session, size):
@@ -277,8 +319,8 @@ def tree_view(app, width):
         start = len(body)
         body.append(([badge(session["status"]), (" " + session["title"], "bold"), ("  " + session["goal"], "dim")],
                      SELECTED if index == app.selected else ""))
-        tree = call_tree(turn_calls(session["rows"]))
-        body += [([(prefix, "dim")] + call_segments(call), "") for prefix, call in tree]
+        tree = call_tree(turn_nodes(session["rows"]))
+        body += [([(prefix, "dim")] + node_segments(node), "") for prefix, node in tree]
         body.append(BLANK)
         if index == app.selected:
             focus = (start, len(body) - 1)
@@ -313,13 +355,16 @@ def block(heading, items, width):
 
 
 def timeline_lines(rows):
-    """Return the prompts and agent calls, oldest first."""
+    """Return the prompts, agent calls, and skill loads, oldest first."""
     calls, lines = iter(agent_calls(rows)), []
     for row in rows:
         if row[1] == "prompt":
             lines.append(([(f"  {row[0][11:16]} ", "dim"), ("you ", "yellow bold"), (row[4], "")], ""))
         elif row[1] in ("start", "resume"):
             lines.append(([(f"  {row[0][11:16]} ", "dim")] + call_segments(next(calls)), ""))
+        elif row[1] == "skill" and row[4] != "preloaded":
+            by = f"  by {row[5][5:].split(' @')[0]}" if field(row, 5) else ""
+            lines.append(([(f"  {row[0][11:16]} ", "dim")] + node_segments(skill_loads([row])[0]) + [(by, "dim")], ""))
     return [([("Timeline", "cyan bold")], "")] + lines if lines else []
 
 

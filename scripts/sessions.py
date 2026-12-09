@@ -32,8 +32,10 @@ STATUS_COLORS = {"waiting for you": "33", "blocked": "31", "working": "32", "don
 IDLE_WARNING = 30 * 60  # A working session with no change for this long can be stopped.
 OPEN_LIMIT = 2 * 3600  # A call with no end after this long is not shown as running.
 TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
-NOTICE = "Notice: "  # Marks a Needs you line that a notification wrote.
-STATUS_EVENTS = ("UserPromptSubmit", "Stop", "Notification", "SessionEnd")
+NOTICE = "Notice: "  # Marks a Needs you line that the hook wrote for a question.
+STATUS_EVENTS = ("UserPromptSubmit", "Stop", "Notification", "SessionEnd", "PermissionRequest",
+                 "PreToolUse", "PostToolUse", "PostToolUseFailure")
+AGENT_TOOLS = ("Agent", "Task", "SendMessage")
 REGISTRY = Path.home() / ".claude" / "agent-sessions-folders.txt"
 
 
@@ -76,7 +78,9 @@ def git_branch(project):
 
 # Log: one row for each hook event. Fields: time | event | call id | agent | text | more
 # Events: prompt, start (an agent call), resume (a SendMessage), launch (the call runs on
-# in the background: the agent field has the agent id), and end.
+# in the background: the agent field has the agent id), end, and skill (a skill load: the call
+# id of an agent call for a skill that its agent file preloads). In a subagent, more is
+# "from <agent type> @<agent id>".
 
 
 def read_log(path):
@@ -133,13 +137,29 @@ def update_status(path, event, title):
         changes["Status"] = "waiting for you"
     if name == "Stop" and needs.startswith(NOTICE):
         changes["Needs you"] = "none"
-    if name == "Notification" and status == "working":
-        changes.update({"Status": "waiting for you", "Needs you": NOTICE + clean(event.get("message", ""))})
+    who, asked = event.get("agent_type") or "main", question(event)
+    if asked and status == "working":
+        changes.update({"Status": "waiting for you", "Needs you": f"{NOTICE}{who} asks: {clean(asked)}"})
+    if name in ("PostToolUse", "PostToolUseFailure") and needs.startswith(f"{NOTICE}{who} asks: "):
+        changes.update({"Status": "working", "Needs you": "none"})  # The agent that asked runs again.
     if name == "SessionEnd" and not by_auditor:
         changes.update({"Status": "done", "Needs you": "none"})
     if name == "SessionEnd" and by_auditor and status == "working":
         changes.update({"Status": "waiting for you", "Needs you": "The session ended. Say continue in a new session."})
     write_header(path, changes)
+
+
+def question(event):
+    """Return the question that a hook event asks the user, or "" if it asks none."""
+    name, tool_input = event["hook_event_name"], event.get("tool_input") or {}
+    if name == "Notification":
+        return event.get("message", "")
+    if name == "PermissionRequest":
+        detail = tool_input.get("command") or tool_input.get("file_path") or tool_input.get("description", "")
+        return f"allow {event.get('tool_name')}? {detail}"
+    if name == "PreToolUse" and event.get("tool_name") == "AskUserQuestion":
+        return ((tool_input.get("questions") or [{}])[0]).get("question", "")
+    return ""
 
 
 def move_placeholders(path, session_id, title):
@@ -194,6 +214,9 @@ def log_rows(event, rows, project):
     if event.get("hook_event_name") == "SessionEnd":
         return [["end", row[2], call_agent(rows, row[2]), "stopped", "the session ended"] for row in open_calls(rows)]
     row = call_row(event, rows, project)
+    if row and row[0] == "start":
+        agent = (event.get("tool_input") or {}).get("subagent_type", "general-purpose")
+        return [row] + [["skill", row[1], skill, "preloaded", ""] for skill in preloaded_skills(project, agent)]
     return [row] if row else []
 
 
@@ -202,7 +225,7 @@ def call_row(event, rows, project):
     name, tool = event.get("hook_event_name"), event.get("tool_name")
     tool_input = event.get("tool_input") or {}
     call_id = "#" + event.get("tool_use_id", "")[-6:]
-    caller = f"from {event['agent_type']}" if event.get("agent_type") else ""
+    caller = f"from {event['agent_type']} @{event.get('agent_id', '')}" if event.get("agent_type") else ""
     if name == "UserPromptSubmit":
         return ["prompt", "-", "you", event.get("prompt", ""), ""]
     if name == "PreToolUse" and tool in ("Agent", "Task"):
@@ -213,9 +236,11 @@ def call_row(event, rows, project):
         agent_id = tool_input.get("to", "")
         text = tool_input.get("summary") or tool_input.get("message", "")
         return ["resume", call_id, f"{agent_name(rows, agent_id)} @{agent_id}", text, caller]
-    if name == "PostToolUse":
+    if name == "PreToolUse" and tool == "Skill":
+        return ["skill", call_id, tool_input.get("skill", ""), tool_input.get("args", ""), caller]
+    if name == "PostToolUse" and tool in AGENT_TOOLS:
         return result_row(event, rows, call_id)
-    if name == "PostToolUseFailure":
+    if name == "PostToolUseFailure" and tool in AGENT_TOOLS:
         return ["end", call_id, "-", "failed", first_line(event.get("error"))]
     if name == "SubagentStop":
         agent_id = event.get("agent_id", "")
@@ -254,10 +279,11 @@ def launched_call(rows, agent_id):
 
 
 def first_line(content):
-    """Return the first line of a result: a text, or a list of text blocks."""
+    """Return the first line of a result that has more than one word. Skip a heading such as "**Answer**"."""
     if isinstance(content, list):
         content = "\n".join(block.get("text", "") for block in content if isinstance(block, dict))
-    return str(content or "").strip().split("\n")[0]
+    lines = [line.strip(" #*_:") for line in str(content or "").splitlines() if line.strip(" #*_:")]
+    return next((line for line in lines if " " in line), lines[0] if lines else "")
 
 
 def agent_label(project, agent, tool_input):
@@ -268,14 +294,32 @@ def agent_label(project, agent, tool_input):
     return f"{agent} ({model}:{effort})"
 
 
-def agent_settings(project, agent):
+def agent_frontmatter(project, agent):
+    """Return the frontmatter lines of the agent file, from the project or else from ~/.claude."""
     for folder in (Path(project, ".claude"), Path.home() / ".claude"):
         path = folder / "agents" / f"{agent}.md"
         if path.exists():
-            parts = path.read_text().split("---")
-            pairs = (line.split(":", 1) for line in parts[1].splitlines() if ":" in line)
-            return {key.strip(): value.strip() for key, value in pairs}
-    return {}
+            return path.read_text().split("---")[1].splitlines()
+    return []
+
+
+def agent_settings(project, agent):
+    pairs = (line.split(":", 1) for line in agent_frontmatter(project, agent) if ":" in line)
+    return {key.strip(): value.strip() for key, value in pairs}
+
+
+def preloaded_skills(project, agent):
+    """Return the skills of the agent file: "skills: a, b", or one "- name" line for each skill."""
+    skills, inside = [], False
+    for line in agent_frontmatter(project, agent):
+        if line.startswith("skills:"):
+            inside = True
+            skills += [name.strip() for name in line[7:].strip(" []").split(",") if name.strip()]
+        elif inside and line.strip().startswith("- "):
+            skills.append(line.strip()[2:].strip())
+        elif line.strip():
+            inside = False
+    return skills
 
 
 def agent_name(rows, agent_id):
@@ -386,7 +430,7 @@ def session_lines(session):
         lines.append(f"  {'Asked':<10} {clock(row_time(prompts[-1]))} {prompts[-1][4]}")
     running = [row for row in open_calls(rows) if time.time() - row_time(row) < OPEN_LIMIT]
     for index, row in enumerate(running):
-        label, caller = "Running" if index == 0 else "", f" ({row[5]})" if row[5:] and row[5] else ""
+        label, caller = "Running" if index == 0 else "", f" ({row[5].split(' @')[0]})" if row[5:] and row[5] else ""
         lines.append(f"  {label:<10} {row[3].split(' @')[0]} {row[4]}{caller}, {duration(time.time() - row_time(row))}")
     ends = [row for row in rows if row[1] == "end"]
     if ends:

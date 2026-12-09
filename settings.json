@@ -2,7 +2,7 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Agent|Task|SendMessage",
+        "matcher": "Agent|Task|SendMessage|Skill|AskUserQuestion",
         "hooks": [
           {
             "type": "command",
@@ -13,7 +13,7 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "Agent|Task|SendMessage",
+        "matcher": "*",
         "hooks": [
           {
             "type": "command",
@@ -24,7 +24,18 @@
     ],
     "PostToolUseFailure": [
       {
-        "matcher": "Agent|Task|SendMessage",
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/scripts/sessions.py\"; [ -f \"$f\" ] || f=\"$HOME/.claude/scripts/sessions.py\"; python3 \"$f\" hook"
+          }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "matcher": "*",
         "hooks": [
           {
             "type": "command",
