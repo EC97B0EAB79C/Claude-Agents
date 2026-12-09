@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Show the sessions full screen, like htop. Start it with: sessions.py tui
 
-Views: the list of sessions with a panel for the selected session, the agent tree of each
-session, and the detail of one session. In a terminal narrower than NARROW_WIDTH, the list
-shows cards. The data comes from sessions.py; this file only draws it.
+Views: the list of sessions, each with the tree of its agent calls, and a panel for the
+selected session; and the detail of one session. In a terminal narrower than NARROW_WIDTH, the
+list shows cards. The data comes from sessions.py; this file only draws it.
 """
 
 import curses
@@ -27,8 +27,8 @@ COLORS = {"black": curses.COLOR_BLACK, "red": curses.COLOR_RED, "green": curses.
           "yellow": curses.COLOR_YELLOW, "blue": curses.COLOR_BLUE, "magenta": curses.COLOR_MAGENTA,
           "cyan": curses.COLOR_CYAN, "white": curses.COLOR_WHITE}
 SELECTED, COLUMN_HEADER, KEY = "black on_cyan", "black on_green", "black on_cyan"
-LIST_KEYS = [("Enter", "Detail"), ("t", "Tree"), ("/", "Search"), ("f", "Filter"), ("a", "Done"), ("q", "Quit")]
-TREE_KEYS = [("Enter", "Detail"), ("↑↓", "Session"), ("t", "List"), ("q", "Back")]
+LIST_KEYS = [("Enter", "Detail"), ("t", "All/running agents"), ("/", "Search"), ("f", "Filter"), ("a", "Done"),
+             ("q", "Quit")]
 DETAIL_KEYS = [("Tab", "Summary/Log"), ("↑↓", "Scroll"), ("q", "Back")]
 STEPS = {curses.KEY_DOWN: 1, "j": 1, curses.KEY_UP: -1, "k": -1, curses.KEY_NPAGE: 10, curses.KEY_PPAGE: -10}
 
@@ -102,13 +102,24 @@ def turn_nodes(rows):
     return sorted(calls + skills, key=lambda node: node["start"])
 
 
-def call_tree(nodes):
-    """Return (prefix, node) pairs in tree order. Each node is under the last call that can have made it."""
-    nodes, roots = [dict(node, children=[]) for node in nodes], []
+def call_tree(nodes, running_only):
+    """Return (prefix, node) pairs in tree order. Each node is under the last call that can have made it.
+    With running_only, keep only the running calls, their skills, and the calls above them."""
+    nodes, root = [dict(node, children=[]) for node in nodes], {"kind": "root", "children": []}
     for index, node in enumerate(nodes):
         parents = [other for other in nodes[:index] if made_by(other, node)]
-        (parents[-1]["children"] if parents else roots).append(node)
-    return flatten({"children": roots}, "", " ")[1:]
+        (parents[-1] if parents else root)["children"].append(node)
+    if running_only:
+        keep_running(root)
+    return flatten(root, "", " ")[1:]
+
+
+def keep_running(node):
+    """Remove the calls that are done, unless a running call is under them. Keep the skills of running calls."""
+    running = node["kind"] == "call" and is_running(node)
+    node["children"] = [child for child in node["children"]
+                        if (child["kind"] == "skill" and running) or (child["kind"] == "call" and keep_running(child))]
+    return running or bool(node["children"])
 
 
 def made_by(call, node):
@@ -205,6 +216,13 @@ def call_mark(call):
     return ("✗ ", "red bold") if call["failed"] else ("✓ ", "dim")
 
 
+def node_badge(node):
+    """Return the ST cell of a tree line: AGENT for a subagent call, SKILL for a skill load."""
+    if node["kind"] == "skill":
+        return (" SKILL ", "yellow")
+    return (" AGENT ", "white on_blue" if is_running(node) else "red" if node["failed"] else "blue")
+
+
 def node_segments(node):
     if node["kind"] == "skill":
         detail = f"  {node['detail']}" if node["detail"] else ""
@@ -262,7 +280,8 @@ def key_bar(app, keys):
     if app.typing:
         return [([("Search: ", "cyan bold"), (app.query + "▏", "")], "")]
     segments = [part for key, label in keys for part in ((key, KEY), (f" {label}  ", ""))]
-    shown = [app.status_filter, app.query and f'"{app.query}"', "with done" if app.show_done else ""]
+    shown = [app.status_filter, app.query and f'"{app.query}"', "with done" if app.show_done else "",
+             "running agents only" if app.running_only else ""]
     return [(segments + [(", ".join(filter(None, shown)), "yellow")], "")]
 
 
@@ -274,14 +293,45 @@ def empty_lines(app):
 
 def wide_list(app, width):
     goal_width = max(width - 69, 10)
+
+    def row(session, row_style):
+        return [([badge(session["status"]), (fit(" " + session["title"], 23) + " ", "bold"),
+                  (fit(sessions.label(session), goal_width), ""), (" ", ""), now_segment(session, 30),
+                  (sessions.clock(session["updated"])[:5].rjust(6), "dim")], row_style)]
     head = f"{'':7}{fit(' SESSION', 24)}{fit('NAME', goal_width)}{fit(' NOW', 31)}   UPD"
-    body = [([badge(s["status"]), (fit(" " + s["title"], 23) + " ", "bold"), (fit(sessions.label(s), goal_width), ""),
-              (" ", ""), now_segment(s, 30), (sessions.clock(s["updated"])[:5].rjust(6), "dim")],
-             SELECTED if index == app.selected else "") for index, s in enumerate(app.sessions)]
+    body, focus = list_body(app, row)
     panel = panel_lines(app.sessions[app.selected], width) if app.sessions else []
-    focus = (app.selected, app.selected) if app.sessions else None
     top = header_lines(app, width) + [BLANK, ([(head, "")], COLUMN_HEADER)]
-    return top, body or empty_lines(app), focus, panel + key_bar(app, LIST_KEYS)
+    return top, body, focus, panel + key_bar(app, LIST_KEYS)
+
+
+def narrow_list(app, width):
+    def card(session, row_style):
+        return [([badge(session["status"]), (" " + session["title"], "bold"),
+                  ("  " + sessions.clock(session["updated"]), "dim")], row_style),
+                ([("   " + sessions.label(session), "")], row_style),
+                ([("   ", ""), now_segment(session, width - 4)], row_style)]
+    body, focus = list_body(app, card)
+    return header_lines(app, width) + [BLANK], body, focus, key_bar(app, LIST_KEYS)
+
+
+def list_body(app, session_lines):
+    """Return the lines of each session, each followed by its agent tree, and the range of the selected
+    session and its tree."""
+    body, focus = [], None
+    for index, session in enumerate(app.sessions):
+        start = len(body)
+        body += session_lines(session, SELECTED if index == app.selected else "")
+        body += tree_lines(session, app.running_only)
+        if index == app.selected:
+            focus = (start, len(body) - 1)
+    return body or empty_lines(app), focus
+
+
+def tree_lines(session, running_only):
+    """Return one line for each agent call and skill load since the last prompt."""
+    tree = call_tree(turn_nodes(session["rows"]), running_only)
+    return [([node_badge(node), (" " + prefix, "dim")] + node_segments(node), "") for prefix, node in tree]
 
 
 def panel_lines(session, width):
@@ -290,7 +340,6 @@ def panel_lines(session, width):
     rows = [("Goal", session["goal"], "")]
     if needs_you(session):
         rows.append(("Needs you", needs_you(session), "yellow"))
-    rows += [("Running", running_text(call), "green") for call in calls if is_running(call)]
     rows += [("Last", f"{c['agent']} {'failed' if c['failed'] else 'done in ' + sessions.duration(run_time(c))}: "
               f"{c['result']}", "red" if c["failed"] else "") for c in [c for c in calls if c["end"]][-1:]]
     rows += [("Done", item, "") for item in section(session["text"], "Done")[-1:]]
@@ -298,34 +347,6 @@ def panel_lines(session, width):
     lines = [([(f"─ {sessions.label(session)}  {session['title']} " + "─" * width, "dim")], "")]
     lines += [([(f" {label:<10}", "cyan bold"), (text, style)], "") for label, text, style in rows[:6]]
     return lines + [BLANK] * (7 - len(lines))
-
-
-def narrow_list(app, width):
-    body, focus = [], None
-    for index, session in enumerate(app.sessions):
-        row_style = SELECTED if index == app.selected else ""
-        if row_style:
-            focus = (len(body), len(body) + 2)
-        body += [([badge(session["status"]), (" " + session["title"], "bold"),
-                   ("  " + sessions.clock(session["updated"]), "dim")], row_style),
-                 ([("   " + sessions.label(session), "")], row_style),
-                 ([("   ", ""), now_segment(session, width - 4)], row_style), BLANK]
-    return header_lines(app, width) + [BLANK], body or empty_lines(app), focus, key_bar(app, LIST_KEYS)
-
-
-def tree_view(app, width):
-    """Return each session with the tree of its agent calls since the last prompt."""
-    body, focus = [], None
-    for index, session in enumerate(app.sessions):
-        start = len(body)
-        header = [badge(session["status"]), (" " + session["title"], "bold"), ("  " + sessions.label(session), "dim")]
-        body.append((header, SELECTED if index == app.selected else ""))
-        tree = call_tree(turn_nodes(session["rows"]))
-        body += [([(prefix, "dim")] + node_segments(node), "") for prefix, node in tree]
-        body.append(BLANK)
-        if index == app.selected:
-            focus = (start, len(body) - 1)
-    return header_lines(app, width) + [BLANK], body or empty_lines(app), focus, key_bar(app, TREE_KEYS)
 
 
 def detail_view(app, width):
@@ -378,8 +399,6 @@ def log_lines(rows):
 def build_screen(app, width):
     if app.view == "detail" and app.sessions:
         return detail_view(app, width)
-    if app.view == "tree":
-        return tree_view(app, width)
     return (narrow_list if width < NARROW_WIDTH else wide_list)(app, width)
 
 
@@ -387,8 +406,8 @@ def compose(screen, height, first):
     """Return the lines that fill the height, and the scroll position that keeps the focus visible."""
     top, body, focus, bottom = screen
     room = max(height - len(top) - len(bottom), 1)
-    if focus:
-        first = max(min(first, focus[0]), focus[1] - room + 1)
+    if focus:  # Show the end of the focus range if it fits, and always its first line.
+        first = min(max(first, focus[1] - room + 1), focus[0])
     first = max(0, min(first, len(body) - room))
     visible = body[first:first + room]
     return top + visible + [BLANK] * (room - len(visible)) + bottom, first
@@ -401,8 +420,8 @@ class App:
     """The state of the screen: the view, the selected session, and the search."""
 
     def __init__(self):
-        self.view, self.previous, self.tab = "list", "list", "summary"
-        self.selected, self.first = 0, 0
+        self.view, self.tab, self.selected, self.first = "list", "summary", 0, 0
+        self.running_only = False
         self.show_done, self.query, self.typing, self.status_filter = False, "", False, None
         self.every, self.sessions = [], []
 
@@ -423,7 +442,7 @@ class App:
         if self.typing:
             self.type_search(key)
         elif key in ("q", "\x1b") and self.view != "list":
-            self.show(self.previous if self.view == "detail" else "list")
+            self.show("list")
         elif key == "\x1b" and (self.query or self.status_filter):
             self.query, self.status_filter = "", None
         elif key in ("q", "\x1b"):
@@ -431,10 +450,9 @@ class App:
         elif key in STEPS:
             self.move(STEPS[key])
         elif key in ("\n", "\r", curses.KEY_ENTER) and self.sessions and self.view != "detail":
-            self.previous = self.view
             self.show("detail")
-        elif key in ("t", curses.KEY_F5):
-            self.show("list" if self.view == "tree" else "tree")
+        elif key == "t":
+            self.running_only = not self.running_only
         elif key == "\t" and self.view == "detail":
             self.tab, self.first = ("log" if self.tab == "summary" else "summary"), 0
         elif key == "/":
