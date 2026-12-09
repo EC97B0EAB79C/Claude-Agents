@@ -75,6 +75,8 @@ def git_branch(project):
 
 
 # Log: one row for each hook event. Fields: time | event | call id | agent | text | more
+# Events: prompt, start (an agent call), resume (a SendMessage), launch (the call runs on
+# in the background: the agent field has the agent id), and end.
 
 
 def read_log(path):
@@ -105,9 +107,8 @@ def handle_hook(event):
     if path.exists():
         register(path.parent)
         log = path.with_suffix(".log")
-        row = call_row(event, read_log(log), project)
-        if row:
-            with log.open("a") as file:
+        with log.open("a") as file:
+            for row in log_rows(event, read_log(log), project):
                 file.write(" | ".join([time.strftime(TIME_FORMAT)] + [clean(f) for f in row]) + "\n")
 
 
@@ -188,29 +189,75 @@ def write_header(path, changes):
         path.write_text(text)
 
 
+def log_rows(event, rows, project):
+    """Return the log rows of one hook event: none, one, or an end row for each open call."""
+    if event.get("hook_event_name") == "SessionEnd":
+        return [["end", row[2], call_agent(rows, row[2]), "stopped", "the session ended"] for row in open_calls(rows)]
+    row = call_row(event, rows, project)
+    return [row] if row else []
+
+
 def call_row(event, rows, project):
-    """Return the log fields of one hook event, or None."""
+    """Return the log fields of one hook event, or None. Rows link to a call only by exact ids."""
+    name, tool = event.get("hook_event_name"), event.get("tool_name")
     tool_input = event.get("tool_input") or {}
     call_id = "#" + event.get("tool_use_id", "")[-6:]
     caller = f"from {event['agent_type']}" if event.get("agent_type") else ""
-    if event.get("hook_event_name") == "UserPromptSubmit":
+    if name == "UserPromptSubmit":
         return ["prompt", "-", "you", event.get("prompt", ""), ""]
-    if event.get("tool_name") in ("Agent", "Task"):
+    if name == "PreToolUse" and tool in ("Agent", "Task"):
         agent = tool_input.get("subagent_type", "general-purpose")
         return ["start", call_id, agent_label(project, agent, tool_input),
                 tool_input.get("description", ""), caller]
-    if event.get("tool_name") == "SendMessage":
+    if name == "PreToolUse" and tool == "SendMessage":
         agent_id = tool_input.get("to", "")
         text = tool_input.get("summary") or tool_input.get("message", "")
         return ["resume", call_id, f"{agent_name(rows, agent_id)} @{agent_id}", text, caller]
-    if event.get("hook_event_name") == "SubagentStop":
-        agent_type, agent_id = event.get("agent_type", ""), event.get("agent_id", "")
-        call = matching_call(rows, agent_type, agent_id)
-        if call:
-            result = (event.get("last_assistant_message") or "").strip().split("\n")[0]
+    if name == "PostToolUse":
+        return result_row(event, rows, call_id)
+    if name == "PostToolUseFailure":
+        return ["end", call_id, "-", "failed", first_line(event.get("error"))]
+    if name == "SubagentStop":
+        agent_id = event.get("agent_id", "")
+        call = launched_call(rows, agent_id)
+        if call:  # No launch row: the call ran in the foreground, and its PostToolUse writes the end.
             run = f"run {duration(time.time() - row_time(call))}"
-            return ["end", call[2], f"{agent_type} @{agent_id}", run, result]
+            return ["end", call[2], f"{event.get('agent_type', '')} @{agent_id}", run,
+                    first_line(event.get("last_assistant_message"))]
     return None
+
+
+def result_row(event, rows, call_id):
+    """Return the end row of a call that is done, or the launch row of a call that runs on."""
+    response = event.get("tool_response") or {}
+    agent_id = response.get("agentId") or response.get("resumedAgentId")
+    label = f"{response.get('agentType') or call_agent(rows, call_id)} @{agent_id}"
+    if response.get("status") == "completed":
+        run = f"run {duration(response.get('totalDurationMs', 0) / 1000)}"
+        return ["end", call_id, label, run, first_line(response.get("content"))]
+    if agent_id:
+        return ["launch", call_id, label, "", ""]
+    return ["end", call_id, "-", "sent", ""]  # The message went to a session, not to a subagent.
+
+
+def call_agent(rows, call_id):
+    """Return the agent type of the start or resume row of a call."""
+    row = next((row for row in rows if row[2] == call_id), None)
+    return row[3].split(" (")[0].split(" @")[0] if row else "agent"
+
+
+def launched_call(rows, agent_id):
+    """Return the oldest launch row of this agent that has no end row."""
+    ended = {row[2] for row in rows if row[1] == "end"}
+    return next((row for row in rows if row[1] == "launch" and row[3].endswith("@" + agent_id)
+                 and row[2] not in ended), None)
+
+
+def first_line(content):
+    """Return the first line of a result: a text, or a list of text blocks."""
+    if isinstance(content, list):
+        content = "\n".join(block.get("text", "") for block in content if isinstance(block, dict))
+    return str(content or "").strip().split("\n")[0]
 
 
 def agent_label(project, agent, tool_input):
@@ -237,14 +284,6 @@ def agent_name(rows, agent_id):
         if row[3].endswith("@" + agent_id):
             return row[3].split(" @")[0]
     return "agent"
-
-
-def matching_call(rows, agent_type, agent_id):
-    """Return the open row of an agent that stopped: its resume row, else its oldest start row."""
-    calls = open_calls(rows)
-    resumed = [row for row in calls if row[1] == "resume" and row[3].endswith("@" + agent_id)]
-    started = [row for row in calls if row[1] == "start" and row[3].startswith(agent_type + " (")]
-    return (resumed + started + [None])[0]
 
 
 def clean(text):
@@ -352,7 +391,8 @@ def session_lines(session):
     ends = [row for row in rows if row[1] == "end"]
     if ends:
         last = ends[-1]
-        lines.append(f"  {'Last':<10} {clock(row_time(last))} {last[3].split(' @')[0]} done in {last[4][4:]}: {last[5]}")
+        outcome = f"done in {last[4][4:]}" if last[4].startswith("run ") else last[4]
+        lines.append(f"  {'Last':<10} {clock(row_time(last))} {last[3].split(' @')[0]} {outcome}: {last[5]}")
     idle = time.time() - session["updated"]
     if status == "working" and not running and idle > IDLE_WARNING:
         lines.append(f"  {'Note':<10} no change for {duration(idle)}. Is the session still open?")

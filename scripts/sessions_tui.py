@@ -54,7 +54,7 @@ def agent_calls(rows):
         calls.append({"agent": name.split(" @")[0], "model": settings.rstrip(")") or "resumed",
                       "task": row[4], "caller": caller[5:] if caller.startswith("from ") else "",
                       "start": sessions.row_time(row), "end": end and sessions.row_time(end),
-                      "result": field(end or [], 5)})
+                      "failed": field(end or [], 4) in ("failed", "stopped"), "result": field(end or [], 5)})
     return calls
 
 
@@ -78,10 +78,12 @@ def turn_calls(rows):
 
 
 def call_tree(calls):
-    """Return (prefix, call) pairs in tree order. The parent is the last earlier call of the caller."""
+    """Return (prefix, call) pairs in tree order. The parent is the last earlier call of the caller
+    agent that still ran when the call started."""
     nodes, roots = [dict(call, children=[]) for call in calls], []
     for index, node in enumerate(nodes):
-        parents = [other for other in nodes[:index] if node["caller"] and other["agent"] == node["caller"]]
+        parents = [other for other in nodes[:index] if node["caller"] and other["agent"] == node["caller"]
+                   and (other["end"] is None or other["end"] >= node["start"])]
         (parents[-1]["children"] if parents else roots).append(node)
     return flatten({"children": roots}, "", " ")[1:]
 
@@ -159,14 +161,21 @@ def align_right(segments, text, width):
     return segments + [(" " * room + text, "bold")] if room > 0 else segments
 
 
+def call_mark(call):
+    """Return ▶ for a running call, ✓ for a call that is done, ✗ for a failed call, else ·."""
+    if is_running(call):
+        return ("▶ ", "green bold")
+    if not call["end"]:
+        return ("· ", "dim")
+    return ("✗ ", "red bold") if call["failed"] else ("✓ ", "dim")
+
+
 def call_segments(call):
     """Return a mark, the agent in the color of its model, the task, and the run time or result."""
-    running = is_running(call)
-    mark = ("▶ ", "green bold") if running else ("✓ ", "dim") if call["end"] else ("· ", "dim")
     took = sessions.duration(run_time(call))
-    tail = f"  {took}" if running or not call["end"] else f"  {took}  {call['result']}"
+    tail = f"  {took}  {call['result']}" if call["end"] else f"  {took}"
     color = FAMILY_COLORS.get(family(call["model"]), "white")
-    return [mark, (call["agent"], color + " bold"), (f" ({call['model']}) ", "dim"), (call["task"], ""), (tail, "dim")]
+    return [call_mark(call), (call["agent"], color + " bold"), (f" ({call['model']}) ", "dim"), (call["task"], ""), (tail, "dim")]
 
 
 def now_segment(session, size):
@@ -239,8 +248,8 @@ def panel_lines(session, width):
     if needs_you(session):
         rows.append(("Needs you", needs_you(session), "yellow"))
     rows += [("Running", running_text(call), "green") for call in calls if is_running(call)]
-    rows += [("Last", f"{c['agent']} done in {sessions.duration(run_time(c))}: {c['result']}", "")
-             for c in [c for c in calls if c["end"]][-1:]]
+    rows += [("Last", f"{c['agent']} {'failed' if c['failed'] else 'done in ' + sessions.duration(run_time(c))}: "
+              f"{c['result']}", "red" if c["failed"] else "") for c in [c for c in calls if c["end"]][-1:]]
     rows += [("Done", item, "") for item in section(session["text"], "Done")[-1:]]
     rows += [("Decided", item, "") for item in section(session["text"], "Decisions")[-1:]]
     lines = [([(f"─ {session['title']} " + "─" * width, "dim")], "")]

@@ -85,9 +85,11 @@ Each Claude Code session in a project with these files gets a session file, also
 | UserPromptSubmit | Makes the session file at the first prompt, with the prompt as the Goal. Sets Status to working. Logs the prompt. |
 | Stop | Sets Status to waiting for you when Claude finishes its turn. |
 | Notification | Sets Status to waiting for you, and writes the permission question in Needs you. |
-| SessionEnd | Sets Status to done. For an auditor session with open work, it asks you to continue in a new session. |
-| PreToolUse (Agent), SubagentStop | Logs the start and the end of each agent call in `<project>--<branch>.log`. |
+| SessionEnd | Sets Status to done. For an auditor session with open work, it asks you to continue in a new session. Logs an end for each open agent call. |
+| PreToolUse, PostToolUse, PostToolUseFailure (Agent, SendMessage) | Logs the start and the end of each agent call in `<project>--<branch>.log`. For a background call or a resume, PostToolUse logs the agent id. |
+| SubagentStop | Logs the end of a background call or a resume. The hook finds the call by the agent id. |
 
+- Claude Code reads the hooks only when a session starts. After you change `settings.json`, start a new session.
 - If the auditor makes a new branch after the first prompt, the hook moves the session file and its log to the new branch.
 - Run `python3 .claude/scripts/sessions.py` to see all open sessions. Add `--all` to also see the done sessions. The hooks write each folder that they use to `~/.claude/agent-sessions-folders.txt`, so the script finds the sessions from any directory.
 - Run `python3 .claude/scripts/sessions.py --watch` to see the sessions in real time. It draws the list again every 2 seconds. Add a number to change the interval, for example `--watch 5`. Press Ctrl+C to stop.
