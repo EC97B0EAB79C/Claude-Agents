@@ -1,3 +1,4 @@
+import os
 import tempfile
 import time
 import unittest
@@ -27,14 +28,34 @@ def make_session(title, status="working", calls=(), needs="none", waiting_since=
             "header_time": time.time() - waiting_since}
 
 
-def make_app(*every, seen_ago=0):
-    """Return an app whose last look was seen_ago seconds ago, with a seen file in a temp folder."""
+class StubFinder:
+    """Give each call the transcript path in files (call id -> path); other calls have none."""
+
+    def __init__(self, files=None):
+        self.files = files or {}
+
+    def transcript(self, session_id, call):
+        return self.files.get(call["id"])
+
+
+def quiet_file(seconds_ago):
+    """Return a transcript file in the temp folder that changed seconds_ago ago."""
+    path = Path(TEMP_DIR.name) / f"agent-{time.time_ns()}.jsonl"
+    path.write_text("{}\n")
+    moved = time.time() - seconds_ago
+    os.utime(path, (moved, moved))
+    return path
+
+
+def make_app(*every, seen_ago=0, files=None):
+    """Return an app whose last look was seen_ago seconds ago, with a seen file in a temp folder.
+    files gives the transcript of calls by call id."""
     seen_path = Path(TEMP_DIR.name) / f"seen-{time.time_ns()}.json"
 
     def load(include_done, order):
         shown = [s for s in every if include_done or s["status"] not in sessions.CLOSED_STATUSES]
         return [], list(every), shown
-    app = sessions_tui.App(load, SeenState(seen_path, time.time() - seen_ago))
+    app = sessions_tui.App(load, SeenState(seen_path, time.time() - seen_ago), StubFinder(files))
     app.reload()
     return app
 
@@ -294,3 +315,49 @@ class MarksTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StuckTest(unittest.TestCase):
+    def stuck_app(self):
+        session = make_session("tests", calls=[("tester", "sonnet:medium", "run integration tests", 1260),
+                                               ("worker", "haiku:low", "update fixtures", 180)])
+        files = {"#tests0": quiet_file(420), "#tests1": quiet_file(10)}
+        return make_app(session, files=files)
+
+    def test_tree_shows_stuck_mark(self):
+        for width in (120, 40):
+            text = "\n".join(screen_text(self.stuck_app(), width))
+            self.assertIn("▶!tester", text)
+            self.assertIn("quiet 7m", text)
+            self.assertIn("▶ worker", text)
+
+    def test_now_column_stuck_text(self):
+        wide = screen_text(self.stuck_app(), 120)
+        self.assertTrue(any("▶! tester quiet 7m" in line and "tests" in line for line in wide))
+
+    def test_header_badge_and_legend_only_when_stuck(self):
+        text = "\n".join(screen_text(self.stuck_app(), 120))
+        self.assertIn(" 1 stuck ", text)
+        self.assertIn("quiet 5 min", text)
+        calm = "\n".join(screen_text(make_app(SESSIONS[1]), 120))
+        self.assertNotIn("stuck", calm)
+        self.assertNotIn("quiet", calm)
+
+    def test_missing_transcript_is_not_stuck(self):
+        app = make_app(SESSIONS[0])
+        text = "\n".join(screen_text(app, 120))
+        self.assertIn("▶ tester", text)
+        self.assertNotIn("quiet", text)
+        self.assertEqual(app.stuck_count(), 0)
+
+    def test_agents_view_marks_stuck_agent(self):
+        app = self.stuck_app()
+        app.show("agents")
+        text = "\n".join(screen_text(app, 120))
+        self.assertIn("▶!", text)
+        self.assertIn("quiet 7m", text)
+
+    def test_help_lists_stuck_mark(self):
+        app = make_app()
+        app.help = True
+        self.assertIn("▶!", "\n".join(screen_text(app, 40)))

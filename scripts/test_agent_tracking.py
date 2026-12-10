@@ -134,3 +134,21 @@ class SeenStateTest(unittest.TestCase):
         state.mark_session(self.session, 200)
         state.save()
         self.assertEqual(state.seen_time(self.session), 200)
+
+
+class QuietTest(unittest.TestCase):
+    def test_quiet_seconds_missing_file_none(self):
+        self.assertIsNone(agent_tracking.quiet_seconds(None, time.time()))
+        self.assertIsNone(agent_tracking.quiet_seconds(Path("/nonexistent/agent-x.jsonl"), time.time()))
+
+    def test_quiet_seconds_since_last_write(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "agent-a.jsonl"
+            path.write_text("{}\n")
+            now = path.stat().st_mtime + 420
+            self.assertEqual(agent_tracking.quiet_seconds(path, now), 420)
+
+    def test_stuck_after_5_minutes(self):
+        self.assertFalse(agent_tracking.is_stuck(None))
+        self.assertFalse(agent_tracking.is_stuck(agent_tracking.QUIET_AFTER - 1))
+        self.assertTrue(agent_tracking.is_stuck(agent_tracking.QUIET_AFTER))

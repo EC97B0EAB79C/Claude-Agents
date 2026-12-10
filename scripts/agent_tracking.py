@@ -12,6 +12,7 @@ from pathlib import Path
 import sessions
 
 MODEL_NAMES = ("haiku", "sonnet", "opus", "fable")
+QUIET_AFTER = 5 * 60  # A running agent whose transcript did not change for this long counts as stuck.
 
 
 def field(row, index):
@@ -79,6 +80,31 @@ def running_agents(sessions_list):
     found = [{"session": session, "call": call}
              for session in sessions_list for call in agent_calls(session["rows"]) if is_running(call)]
     return sorted(found, key=lambda item: run_time(item["call"]), reverse=True)
+
+
+def quiet_seconds(path, now):
+    """Return the seconds since the transcript file changed, or None if there is no file to look at."""
+    if path is None:
+        return None
+    try:
+        return max(now - path.stat().st_mtime, 0)
+    except OSError:
+        return None
+
+
+def is_stuck(quiet):
+    return quiet is not None and quiet >= QUIET_AFTER
+
+
+def quiet_times(finder, sessions_list, now):
+    """Return {session path: {call id: quiet seconds}} for the running calls that have a transcript.
+    It stats one file for each running call."""
+    found = {}
+    for item in running_agents(sessions_list):
+        quiet = quiet_seconds(finder.transcript(item["session"].get("session_id", ""), item["call"]), now)
+        if quiet is not None:
+            found.setdefault(item["session"]["path"], {})[item["call"]["id"]] = quiet
+    return found
 
 
 class TranscriptFinder:

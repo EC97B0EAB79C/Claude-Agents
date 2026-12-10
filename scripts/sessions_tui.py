@@ -13,12 +13,15 @@ import textwrap
 import time
 import unicodedata
 from collections import Counter
+from pathlib import Path
 
 import sessions
-from agent_tracking import agent_calls, caller_of, is_running, run_time, running_agents, skill_loads
+from agent_tracking import (QUIET_AFTER, TranscriptFinder, agent_calls, caller_of, is_running, is_stuck, quiet_times,
+                            run_time, running_agents, skill_loads)
 from seen_state import SEEN_FILE, SeenState
 
 REFRESH_MS = 2000
+PROJECTS_ROOT = Path.home() / ".claude" / "projects"
 NARROW_WIDTH = 100
 PANEL_MIN_HEIGHT = 20  # Under this height, the panel would push the key bar and the search prompt out.
 # The order must match sessions.STATUS_ORDER: the meters use it.
@@ -48,7 +51,8 @@ INBOX_KEYS = [("Enter", "Go to session"), ("n", "Back"), ("↑↓", "Move"), ("q
 HELP_KEYS = [("↑↓ j k", "Select, or scroll"), ("Enter", "Open detail, and mark its session seen"), ("m", "Mark all seen"), ("t", "All calls or running"),
              ("Tab", "Summary or Log"), ("g", "Running agents"), ("n", "Waiting inbox"), ("/", "Search"),
              ("f", "Filter by status"), ("s", "Change order"), ("a", "Show done, exited"), ("?", "This help"),
-             ("Esc q", "Back, or quit")]
+             ("Esc q", "Back, or quit"),
+            ("▶!", f"Marks an agent whose transcript file did not change for {QUIET_AFTER // 60} min (shows quiet 7m)")]
 KEY_SYMBOLS = {"Enter": "↵"}  # The keys-only key bar needs 4 columns less with this.
 AGENT_KEYS = [("Enter", "Go to session"), ("g", "Back to sessions"), ("/", "Search"), ("↑↓", "Move"), ("q", "Quit")]
 EFFORT_SHORT = {"medium": "med"}  # The model column has 11 columns: "sonnet:med".
@@ -133,6 +137,10 @@ def running_text(call):
     return f"▶ {call['agent']} {call['task']}  {sessions.duration(run_time(call))}"
 
 
+def quiet_text(quiet):
+    return f"quiet {sessions.duration(quiet)}"
+
+
 def new_rows(session, seen_time):
     """Return the log rows that came after the last look."""
     return [row for row in session["rows"] if sessions.row_time(row) > seen_time]
@@ -201,10 +209,11 @@ def align_right(segments, text, width):
     return segments + [(" " * room + text, "bold")] if room > 0 else segments
 
 
-def call_mark(call):
-    """Return ▶ for a running call, ✓ for a call that is done, ✗ for a failed call, else ·."""
+def call_mark(call, quiet=None):
+    """Return ▶ for a running call, ▶! for a running call that is stuck (see quiet_seconds), ✓ for a call
+    that is done, ✗ for a failed call, else ·."""
     if is_running(call):
-        return ("▶ ", "green bold")
+        return ("▶!", "yellow bold") if is_stuck(quiet) else ("▶ ", "green bold")
     if not call["end"]:
         return ("· ", "dim")
     return ("✗ ", "red bold") if call["failed"] else ("✓ ", "dim")
@@ -217,31 +226,37 @@ def node_badge(node):
     return (" AGENT ", "white on_blue" if is_running(node) else "red" if node["failed"] else "blue")
 
 
-def node_segments(node):
+def node_segments(node, quiet=None):
     if node["kind"] == "skill":
         detail = f"  {node['detail']}" if node["detail"] else ""
         return [("◆ ", "yellow"), (node["skill"], "yellow bold"), (detail, "dim")]
-    return call_segments(node)
+    return call_segments(node, quiet)
 
 
-def call_segments(call):
-    """Return a mark, the agent in the color of its model, the task, and the run time or result."""
+def call_segments(call, quiet=None):
+    """Return a mark, the agent in the color of its model, the task, and the run time or result.
+    A stuck call adds how long it was quiet."""
     took = sessions.duration(run_time(call))
     tail = f"  {took}  {call['result']}" if call["end"] else f"  {took}"
+    stuck = [("  " + quiet_text(quiet), "yellow bold")] if is_running(call) and is_stuck(quiet) else []
     color = MODEL_COLORS.get(call["model"], "white")
     settings = call["model"] + (f":{call['effort']}" if call["effort"] else "")
     settings += ", resumed" if call["resumed"] else ""
-    return [call_mark(call), (call["agent"], color + " bold"), (f" ({settings}) ", "dim"),
-            (call["task"], ""), (tail, "dim")]
+    return [call_mark(call, quiet), (call["agent"], color + " bold"), (f" ({settings}) ", "dim"),
+            (call["task"], ""), (tail, "dim")] + stuck
 
 
-def now_segment(session, size):
-    """Return what the session needs, else its running agent, else its last result."""
+def now_segment(session, size, quiet):
+    """Return what the session needs, else its stuck agent, else its running agent, else its last result.
+    quiet is {call id: quiet seconds} of the session."""
     calls = agent_calls(session["rows"])
     running = [call for call in calls if is_running(call)]
+    stuck = [call for call in running if is_stuck(quiet.get(call["id"]))]
     ended = [call for call in calls if call["end"]]
     if needs_you(session):
         return (fit(needs_you(session), size), "yellow")
+    if stuck:
+        return (fit(f"▶! {stuck[-1]['agent']} {quiet_text(quiet[stuck[-1]['id']])}", size), "yellow")
     if running:
         return (fit(running_text(running[-1]), size), "green")
     if ended:
@@ -265,7 +280,8 @@ def header_lines(app, width):
     model_parts = [(seconds, MODEL_COLORS.get(name, "white")) for name, seconds in models]
     new_count = app.new_count()
     new_badge = [(f" {new_count} new ", "black on_orange bold")] if new_count else []
-    return [(align_right(meter("Sessions", status_parts, size) + [(" " + statuses + " ", "")] + new_badge,
+    stuck_badge = [(f" {app.stuck_count()} stuck ", "black on_orange bold")] if app.stuck_count() else []
+    return [(align_right(meter("Sessions", status_parts, size) + [(" " + statuses + " ", "")] + new_badge + stuck_badge,
                          time.strftime("%H:%M:%S"), width), ""),
             (meter("Agents", [(running, "green"), (len(calls) - running, "white")], size)
              + [(f" {running} running, {len(calls)} calls today", "")], ""),
@@ -322,13 +338,13 @@ def wide_list(app, width, height):
 
     def row(session, row_style):
         return [([new_mark(app.session_is_new(session)), badge(session["status"]), (fit(" " + session["title"], 23) + " ", "bold"),
-                  (fit(sessions.label(session), goal_width), ""), (" ", ""), now_segment(session, 30),
+                  (fit(sessions.label(session), goal_width), ""), (" ", ""), now_segment(session, 30, app.quiet_of(session)),
                   (sessions.clock(session["updated"])[:5].rjust(6), "dim")], row_style)]
     head = f"{'':9}{fit(' SESSION', 24)}{fit('NAME', goal_width)}{fit(' NOW', 31)}   UPD"
     body, focus = list_body(app, row)
     panel = panel_lines(app.sessions[app.selected], width) if app.sessions and height >= PANEL_MIN_HEIGHT else []
     top = header_lines(app, width) + [BLANK, ([(head, "")], COLUMN_HEADER)]
-    return top, body, focus, panel + new_note(app, width) + key_bar(app, LIST_KEYS, width)
+    return top, body, focus, panel + new_note(app, width) + tier_note(app, width) + key_bar(app, LIST_KEYS, width)
 
 
 def new_note(app, width):
@@ -339,14 +355,26 @@ def new_note(app, width):
     return [BLANK] + [([("  " + part, "dim")], "") for part in textwrap.wrap(text, max(width - 4, 20))]
 
 
+def tier_note(app, width):
+    """Return the legend of the marks of a running agent, only while an agent is stuck."""
+    if not app.stuck_count():
+        return []
+    minutes = QUIET_AFTER // 60
+    if width < NARROW_WIDTH:
+        return [([("▶!", "yellow bold"), (f" quiet {minutes} min   ", "dim"), ("·", "dim bold"), (" 2 h", "dim")], "")]
+    return [BLANK, ([("  Tiers  ", "dim"), ("▶", "green bold"), (" normal   ", "dim"), ("▶!", "yellow bold"),
+                     (f" quiet {minutes} min (transcript file not written)   ", "dim"), ("·", "dim bold"),
+                     (" no end after 2 h (exists today)", "dim")], "")]
+
+
 def narrow_list(app, width):
     def card(session, row_style):
         return [([new_mark(app.session_is_new(session)), badge(session["status"]), (" " + session["title"], "bold"),
                   ("  " + sessions.clock(session["updated"]), "dim")], row_style),
                 ([("     " + sessions.label(session), "")], row_style),
-                ([("     ", ""), now_segment(session, width - 6)], row_style)]
+                ([("     ", ""), now_segment(session, width - 6, app.quiet_of(session))], row_style)]
     body, focus = list_body(app, card)
-    return header_lines(app, width) + [BLANK], body, focus, key_bar(app, LIST_KEYS, width)
+    return header_lines(app, width) + [BLANK], body, focus, tier_note(app, width) + key_bar(app, LIST_KEYS, width)
 
 
 def list_body(app, session_lines):
@@ -356,16 +384,18 @@ def list_body(app, session_lines):
     for index, session in enumerate(app.sessions):
         start = len(body)
         body += session_lines(session, SELECTED if index == app.selected else "")
-        body += tree_lines(session, app.running_only, app.seen_time(session))
+        body += tree_lines(session, app.running_only, app.seen_time(session), app.quiet_of(session))
         if index == app.selected:
             focus = (start, len(body) - 1)
     return body or empty_lines(app), focus
 
 
-def tree_lines(session, running_only, seen_time):
-    """Return one line for each agent call and skill load since the last prompt."""
+def tree_lines(session, running_only, seen_time, quiet):
+    """Return one line for each agent call and skill load since the last prompt.
+    quiet is {call id: quiet seconds} of the session."""
     tree = call_tree(turn_nodes(session["rows"]), running_only)
-    return [([new_mark(node_is_new(node, seen_time)), node_badge(node), (" " + prefix, "dim")] + node_segments(node), "") for prefix, node in tree]
+    return [([new_mark(node_is_new(node, seen_time)), node_badge(node), (" " + prefix, "dim")]
+             + node_segments(node, quiet.get(node.get("id"))), "") for prefix, node in tree]
 
 
 def panel_lines(session, width):
@@ -465,14 +495,14 @@ def agent_cell(item, title, narrow):
     if title == "SESSION":
         return item["session"]["title"], ""
     if title == "TASK":
-        return call["task"], ""
+        return call["task"] + (f"  {quiet_text(item['quiet'])}" if is_stuck(item["quiet"]) else ""), ""
     return sessions.duration(run_time(call)).rjust(5), ""
 
 
 def agent_row(item, columns, narrow):
     cells = [agent_cell(item, title, narrow) for title, _ in columns]
     segments = [(fit(text, size), style) for (text, style), (_, size) in zip(cells, columns)]
-    return [("▶ ", "green bold")] + segments
+    return [call_mark(item["call"], item["quiet"])] + segments
 
 
 def agents_heading(items, narrow):
@@ -620,9 +650,12 @@ def compose(screen, height, first):
 class App:
     """The state of the screen: the view, the selected session, and the search."""
 
-    def __init__(self, load_sessions=sessions.load_sessions, seen=None):
-        # Both are given from outside, so that tests need no session files and do not write the real seen file.
+    def __init__(self, load_sessions=sessions.load_sessions, seen=None, finder=None):
+        # All three are given from outside, so that tests need no session files, do not write the real seen file,
+        # and do not look at the real transcripts.
         self.load_sessions = load_sessions
+        self.finder = finder or TranscriptFinder(PROJECTS_ROOT)
+        self.quiet = {}  # session path -> {call id: seconds since its transcript changed}; see reload
         self.seen = seen or SeenState(SEEN_FILE, time.time())
         self.view, self.tab, self.selected, self.first = "list", "summary", 0, 0
         self.help = False  # The help overlay: it shows over any view and the next key closes it.
@@ -642,8 +675,15 @@ class App:
         path = keep or (self.sessions[self.selected]["path"] if self.sessions else None)
         _, self.every, shown = self.load_sessions(self.show_done, self.sort_order)
         self.sessions = [session for session in shown if self.matches(session)]
+        self.quiet = quiet_times(self.finder, self.every, time.time())
         paths = [session["path"] for session in self.sessions]
         self.selected = paths.index(path) if path in paths else min(self.selected, max(len(paths) - 1, 0))
+
+    def quiet_of(self, session):
+        return self.quiet.get(session["path"], {})
+
+    def stuck_count(self):
+        return sum(is_stuck(seconds) for calls in self.quiet.values() for seconds in calls.values())
 
     def seen_time(self, session):
         return self.seen.seen_time(session["path"])
@@ -664,7 +704,8 @@ class App:
 
     def agent_items(self):
         """Return the running agents that the search matches, longest run first."""
-        return [item for item in running_agents(self.every) if self.query.lower() in agent_text(item)]
+        found = [item for item in running_agents(self.every) if self.query.lower() in agent_text(item)]
+        return [dict(item, quiet=self.quiet_of(item["session"]).get(item["call"]["id"])) for item in found]
 
     def agent_index(self, items):
         """Return the selected index in the agent items, kept inside the list when agents end."""
