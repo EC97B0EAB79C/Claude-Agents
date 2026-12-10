@@ -2,8 +2,8 @@
 """Show the sessions full screen, like htop. Start it with: sessions.py tui
 
 Views: the list of sessions, each with the tree of its agent calls, and a panel for the
-selected session; and the detail of one session. In a terminal narrower than NARROW_WIDTH, the
-list shows cards. The data comes from sessions.py; this file only draws it.
+selected session; the detail of one session; and the running agents of all sessions. In a terminal
+narrower than NARROW_WIDTH, the list shows cards. The data comes from sessions.py; this file only draws it.
 """
 
 import curses
@@ -15,7 +15,7 @@ import unicodedata
 from collections import Counter
 
 import sessions
-from agent_tracking import agent_calls, caller_of, is_running, run_time, skill_loads
+from agent_tracking import agent_calls, caller_of, is_running, run_time, running_agents, skill_loads
 
 REFRESH_MS = 2000
 NARROW_WIDTH = 100
@@ -36,8 +36,13 @@ COLORS = {"black": curses.COLOR_BLACK, "red": curses.COLOR_RED, "green": curses.
 SELECTED, COLUMN_HEADER, KEY = "black on_cyan", "black on_green", "black on_cyan"
 LIST_KEYS = [("Enter", "Detail"), ("t", "All/running agents"), ("/", "Search"), ("f", "Filter"), ("s", "Sort"),
              ("a", "Done/exited"), ("q", "Quit")]
-SHORT_LABELS = {"All/running agents": "Agents", "Done/exited": "Done", "Summary/Log": "Log"}  # For a narrow terminal.
+# For a narrow terminal.
+SHORT_LABELS = {"All/running agents": "Agents", "Done/exited": "Done", "Summary/Log": "Log", "Go to session": "Go",
+                "Back to sessions": "Back"}
 DETAIL_KEYS = [("Tab", "Summary/Log"), ("↑↓", "Scroll"), ("q", "Back")]
+AGENT_KEYS = [("Enter", "Go to session"), ("g", "Back to sessions"), ("/", "Search"), ("↑↓", "Move"), ("q", "Quit")]
+EFFORT_SHORT = {"medium": "med"}  # The model column has 11 columns: "sonnet:med".
+MIN_MODEL_WIDTH = 36  # Under this width, the agents view drops the model column too.
 STEPS = {curses.KEY_DOWN: 1, "j": 1, curses.KEY_UP: -1, "k": -1, curses.KEY_NPAGE: 10, curses.KEY_PPAGE: -10}
 
 # A line is (segments, row style). A segment is (text, style). A style is words such as
@@ -265,9 +270,16 @@ def key_bar(app, keys, width):
         return [([("Search: ", "cyan bold"), (app.query + "▏", "")], "")]
     segments = [part for key, label in key_labels(keys, width)
                 for part in ((key, KEY), (f" {label}  " if label else "  ", ""))]
-    shown = [f"sort: {app.sort_order}", app.status_filter, app.query and f'"{app.query}"', "with done/exited" if app.show_done else "",
-             "running agents only" if app.running_only else ""]
-    return [(segments + [(", ".join(filter(None, shown)), "yellow")], "")]
+    return [(segments + [(", ".join(filter(None, key_notes(app))), "yellow")], "")]
+
+
+def key_notes(app):
+    """Return the texts that the key bar shows after the keys: the sort order, the filters, and the search."""
+    search = app.query and f'"{app.query}"'
+    if app.view == "agents":
+        return [search]
+    return [f"sort: {app.sort_order}", app.status_filter, search, "with done/exited" if app.show_done else "",
+            "running agents only" if app.running_only else ""]
 
 
 def empty_lines(app):
@@ -388,9 +400,81 @@ def log_lines(rows):
               ("  ".join(part for part in row[2:] if part.strip("- ")), "")], "") for row in reversed(rows)]
 
 
+def agent_text(item):
+    return f"{item['call']['agent']} {item['call']['task']} {item['session']['title']}".lower()
+
+
+def model_setting(call):
+    """Return the model and its effort as "sonnet:med"."""
+    return call["model"] + (f":{EFFORT_SHORT.get(call['effort'], call['effort'])}" if call["effort"] else "")
+
+
+def agent_columns(width):
+    """Return the (title, size) of the columns of the agents view. Under NARROW_WIDTH, the task is dropped,
+    and in a very narrow terminal the model too."""
+    if width >= NARROW_WIDTH:
+        return [("AGENT", 11), ("MODEL", 11), ("SESSION", 14), ("TASK", width - 45), ("RUN", 6)]
+    columns = [("AGENT", 10), ("SESSION", 13), ("MODEL", 9), ("RUN", 5)]
+    return columns if width >= MIN_MODEL_WIDTH else [column for column in columns if column[0] != "MODEL"]
+
+
+def agent_cell(item, title, narrow):
+    """Return the text and style of one cell of a running agent."""
+    call = item["call"]
+    if title == "AGENT":
+        return call["agent"], MODEL_COLORS.get(call["model"], "white") + " bold"
+    if title == "MODEL":
+        return (call["model"] if narrow else model_setting(call)), "dim"
+    if title == "SESSION":
+        return item["session"]["title"], ""
+    if title == "TASK":
+        return call["task"], ""
+    return sessions.duration(run_time(call)).rjust(5), ""
+
+
+def agent_row(item, columns, narrow):
+    cells = [agent_cell(item, title, narrow) for title, _ in columns]
+    segments = [(fit(text, size), style) for (text, style), (_, size) in zip(cells, columns)]
+    return [("▶ ", "green bold")] + segments
+
+
+def agents_heading(items, narrow):
+    count, in_sessions = len(items), len({item["session"]["path"] for item in items})
+    if narrow:
+        return [("Running agents", "cyan bold"), (f" {count}", "")]
+    agents, places = ("agent" if count == 1 else "agents"), ("session" if in_sessions == 1 else "sessions")
+    return [("Running agents", "cyan bold"), (f"  {count} {agents} in {in_sessions} {places}, longest run first", "")]
+
+
+def agents_footer(app, items, width):
+    """Return the note that done and waiting agents are not listed, and the open sessions that run no agent."""
+    busy = {item["session"]["path"] for item in running_agents(app.every)}
+    idle = [s["title"] for s in app.every if s["status"] not in sessions.CLOSED_STATUSES and s["path"] not in busy]
+    text = "Done and waiting agents are not listed."
+    text += f" Sessions without a running agent: {', '.join(idle)}." if idle else ""
+    return [BLANK] + [([("  " + part, "dim")], "") for part in textwrap.wrap(text, max(width - 4, 20))]
+
+
+def agents_view(app, width):
+    """Return the running agents of all sessions, longest run first, one line each."""
+    items, narrow = app.agent_items(), width < NARROW_WIDTH
+    columns, selected = agent_columns(width), app.agent_index(items)
+    head = "  " + "".join(fit(title if title != "RUN" else title.rjust(size - 1), size) for title, size in columns)
+    top = header_lines(app, width) + [BLANK, (agents_heading(items, narrow), ""), BLANK, ([(head, "")], COLUMN_HEADER)]
+    body = [(agent_row(item, columns, narrow), SELECTED if index == selected else "")
+            for index, item in enumerate(items)]
+    if not items:
+        message = "  No running agent matches the search." if app.query else "  No agent runs now."
+        body = [([(message, "")], "")]
+    bottom = agents_footer(app, items, width) + key_bar(app, AGENT_KEYS, width)
+    return top, body, (selected, selected) if items else None, bottom
+
+
 def build_screen(app, width, height):
     if app.view == "detail" and app.sessions:
         return detail_view(app, width)
+    if app.view == "agents":
+        return agents_view(app, width)
     if width < NARROW_WIDTH:
         return narrow_list(app, width)
     return wide_list(app, width, height)
@@ -413,8 +497,10 @@ def compose(screen, height, first):
 class App:
     """The state of the screen: the view, the selected session, and the search."""
 
-    def __init__(self):
+    def __init__(self, load_sessions=sessions.load_sessions):
+        self.load_sessions = load_sessions  # Given from outside, so that tests need no session files.
         self.view, self.tab, self.selected, self.first = "list", "summary", 0, 0
+        self.agent_selected = 0  # The agents view has its own index: its rows are agents, not sessions.
         self.running_only = False
         self.show_done, self.query, self.typing, self.status_filter = False, "", False, None
         self.every, self.sessions = [], []
@@ -424,13 +510,30 @@ class App:
     def sort_order(self):
         return sessions.SORT_ORDERS[self.sort_index]
 
-    def reload(self):
-        """Read the session files again. Keep the same session selected."""
-        path = self.sessions[self.selected]["path"] if self.sessions else None
-        _, self.every, shown = sessions.load_sessions(self.show_done, self.sort_order)
+    def reload(self, keep=None):
+        """Read the session files again. Keep the same session selected, or select the session at path keep."""
+        path = keep or (self.sessions[self.selected]["path"] if self.sessions else None)
+        _, self.every, shown = self.load_sessions(self.show_done, self.sort_order)
         self.sessions = [session for session in shown if self.matches(session)]
         paths = [session["path"] for session in self.sessions]
         self.selected = paths.index(path) if path in paths else min(self.selected, max(len(paths) - 1, 0))
+
+    def agent_items(self):
+        """Return the running agents that the search matches, longest run first."""
+        return [item for item in running_agents(self.every) if self.query.lower() in agent_text(item)]
+
+    def agent_index(self, items):
+        """Return the selected index in the agent items, kept inside the list when agents end."""
+        return min(self.agent_selected, max(len(items) - 1, 0))
+
+    def jump_to(self, session_path):
+        """Show the list with the session selected. If the search, the filter, or a hidden done status
+        hides the session, clear them and show the done sessions."""
+        self.show("list")
+        self.reload(session_path)
+        if session_path not in [session["path"] for session in self.sessions]:
+            self.query, self.status_filter, self.show_done = "", None, True
+            self.reload(session_path)
 
     def matches(self, session):
         text = f"{session['title']} {session['name']} {session['goal']}".lower()
@@ -440,6 +543,8 @@ class App:
         """Change the state for one key. Return False to quit."""
         if self.typing:
             self.type_search(key)
+        elif key == "q" and self.view == "agents":
+            return False
         elif key in ("q", "\x1b") and self.view != "list":
             self.show("list")
         elif key == "\x1b" and (self.query or self.status_filter):
@@ -448,10 +553,14 @@ class App:
             return False
         elif key in STEPS:
             self.move(STEPS[key])
+        elif key in ("\n", "\r", curses.KEY_ENTER) and self.view == "agents":
+            self.open_agent()
         elif key in ("\n", "\r", curses.KEY_ENTER) and self.sessions and self.view != "detail":
             self.show("detail")
-        elif self.view == "detail" and key in ("t", "/", "f", "a", "s"):
-            pass  # A reload would change the list under the detail.
+        elif key == "g" and self.view != "detail":
+            self.show("list" if self.view == "agents" else "agents")
+        elif self.view != "list" and key in ("t", "f", "a", "s") or self.view == "detail" and key == "/":
+            pass  # A reload would change the list under the detail, and these keys do not act on the agents.
         elif key == "t":
             self.running_only = not self.running_only
         elif key == "\t" and self.view == "detail":
@@ -467,11 +576,21 @@ class App:
         return True
 
     def show(self, view):
+        if "agents" in (self.view, view):
+            self.query = ""  # The search of one view must not filter the other.
         self.view, self.tab, self.first = view, "summary", 0
+
+    def open_agent(self):
+        items = self.agent_items()
+        if items:
+            self.jump_to(items[self.agent_index(items)]["session"]["path"])
 
     def move(self, step):
         if self.view == "detail":
             self.first = max(self.first + step, 0)
+        elif self.view == "agents":
+            items = self.agent_items()
+            self.agent_selected = max(0, min(self.agent_index(items) + step, len(items) - 1))
         elif self.sessions:
             self.selected = max(0, min(self.selected + step, len(self.sessions) - 1))
 
@@ -486,7 +605,7 @@ class App:
         elif isinstance(key, str) and key.isprintable():
             self.query += key
         if self.query != before:
-            self.selected = 0
+            self.selected = self.agent_selected = 0
 
 
 def make_style():
