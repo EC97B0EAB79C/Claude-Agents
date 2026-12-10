@@ -59,6 +59,17 @@ def agent_calls(rows):
     return calls
 
 
+def with_calls(sessions_list):
+    """Return copies of the sessions with their agent calls in "calls", so that a screen that needs the calls
+    of a session many times joins its log rows once."""
+    return [dict(session, calls=agent_calls(session["rows"])) for session in sessions_list]
+
+
+def calls_of(session):
+    """Return the agent calls of a session: the ones that with_calls stored, else new ones from its rows."""
+    return session["calls"] if "calls" in session else agent_calls(session["rows"])
+
+
 def short_model(model):
     """Return haiku, sonnet, opus, or fable for a model id that has one of these names, else the model."""
     return next((name for name in MODEL_NAMES if name in model), model)
@@ -96,7 +107,7 @@ def run_time(call):
 def running_agents(sessions_list):
     """Return {"session", "call"} for each running call of each session, longest run first."""
     found = [{"session": session, "call": call}
-             for session in sessions_list for call in agent_calls(session["rows"]) if is_running(call)]
+             for session in sessions_list for call in calls_of(session) if is_running(call)]
     return sorted(found, key=lambda item: run_time(item["call"]), reverse=True)
 
 
@@ -295,7 +306,7 @@ def waiting_sessions(sessions_list):
 
 def stuck_calls(session, quiet_of):
     """Return (call, quiet seconds) for each running call of the session that is stuck."""
-    pairs = [(call, quiet_of(session, call)) for call in agent_calls(session["rows"]) if is_running(call)]
+    pairs = [(call, quiet_of(session, call)) for call in calls_of(session) if is_running(call)]
     return [(call, quiet) for call, quiet in pairs if is_stuck(quiet)]
 
 
@@ -339,7 +350,7 @@ def digest_entries(open_sessions, quiet_of, now, width):
                       for call, _ in stuck]
             listed.add(session["path"])
     for session in (session for session in open_sessions if session["path"] not in listed):
-        count = sum(is_running(call) for call in agent_calls(session["rows"]))
+        count = sum(is_running(call) for call in calls_of(session))
         lines.append(digest_head(session, f"{count} agents" if count > 1 else "1 agent" if count else "", "green", width))
     return lines
 
@@ -350,7 +361,7 @@ def digest_lines(sessions_list, quiet_of, now, width=40):
     if not sessions_list:
         return [[("No sessions", "dim")]]
     open_sessions = [session for session in sessions_list if session["status"] not in sessions.CLOSED_STATUSES]
-    running = sum(is_running(call) for session in open_sessions for call in agent_calls(session["rows"]))
+    running = sum(is_running(call) for session in open_sessions for call in calls_of(session))
     stuck = sum(len(stuck_calls(session, quiet_of)) for session in open_sessions)
     body = digest_entries(open_sessions, quiet_of, now, width)
     done = [session for session in sessions_list if session["status"] == "done"]
@@ -374,7 +385,7 @@ def digest_text(lines, color):
 def digest_report(color):
     """Load the sessions and return the digest text. It needs no terminal and no curses."""
     _, every, _ = sessions.load_sessions(True)
-    now = time.time()
+    every, now = with_calls(every), time.time()
     quiet = quiet_times(TranscriptFinder(PROJECTS_ROOT), every, now)
     lines = digest_lines(every, lambda session, call: quiet.get(session["path"], {}).get(call["id"]), now)
     return digest_text(lines, color)

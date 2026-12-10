@@ -31,7 +31,7 @@ The Limits in this file win over CLAUDE.md and the project rules. In all other c
 ## Start
 Do these steps in order.
 1. Run `python3 <claude-dir>/scripts/sessions.py path --branch <branch>` to get the path of the session file. Use the branch of the session, or make a name.
-2. If that file has a `## State` section and its Status is not done, the work of an earlier session is open. For the same goal (for example "continue"), continue from its Next step and skip the other Start steps. For a new goal, ask the user if you can replace it. A file with no `## State` section comes from the hook. Write over it in step 7.
+2. If that file has a `## State` section and its Status is not done, the work of an earlier session is open. For the same goal (for example "continue"), continue from its Next step and skip the other Start steps. For a new goal, ask the user if you can replace it. A file with no `## State` section comes from the hook, or holds work that is done: when the user writes after Status done, the hook renames `## State` to `## Closed state`. Write over it in step 7.
 3. Find each file in `.claude/plans/` whose Status is not done. If the request continues an open plan, use it.
    - In each repository of the plan, run `git log --oneline <base commit>..<default branch> -- <files of the open tasks>`. If it shows commits, check each open task, and send the analyst (`design`) to update each task that is not correct.
 4. In each repository, run `git status`. If the working tree is not clean, ask the user.
@@ -83,7 +83,7 @@ Choices:
 
 ## Git operations
 Run each command in the folder of the repository, not with `git -C`. Why: the secret hook and the permission rules read the command text.
-- **COMMIT**: run `git status --short`. If a file outside the **Files** of the task changed, send the task back to the worker. Then run `git add <files>`, not `git add -A`, and `git commit -m "<message>"`. A hook stops the commit if the change looks like a secret. Remove the secret, or ask the user if the hit is false.
+- **COMMIT**: run `git status --short`. If a file outside the **Files** of the task changed, send the task back to the worker. Then run `git add <files>`, not `git add -A`, and `git commit -m "<message>"`. A hook stops the commit if the change looks like a secret. Remove the secret, or ask the user if the hit is false. If the user says that it is false, add a comment with `check-secrets: allow` to the line.
 - **FINAL CHECK**: run the full tests from `.claude/project.md` or the project rules, for example `<command> > .claude/context/tests.log 2>&1; echo "exit $?"; tail -30 .claude/context/tests.log`. Why: test output can fill your context. Then run `git diff --stat <base commit>..HEAD` and compare it with the Files of the plan, or of the task if there is no plan.
 - **PUSH**: only after the user approves it in this session. Make sure that the branch is not the default branch. Run `git push -u origin <branch>`. If the push fails with a network error, try again, a maximum of 4 times. For all other errors, stop and report. Permission rules in `settings.json` ask the user before each push and block force-push and a push to `main` or `master`.
 

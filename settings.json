@@ -31,8 +31,8 @@
         "hooks": [
           {
             "type": "command",
-            "if": "Bash(git commit *)",
-            "timeout": 10,
+            "if": "Bash(git *)",
+            "timeout": 30,
             "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/scripts/check-secrets.py\"; [ -f \"$f\" ] || f=\"$HOME/.claude/scripts/check-secrets.py\"; python3 \"$f\""
           }
         ]

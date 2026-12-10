@@ -17,8 +17,8 @@ from pathlib import Path
 
 import sessions
 from agent_tracking import (PROJECTS_ROOT, QUIET_AFTER, STATUS_LOOK, ToolCache, TranscriptFinder, agent_calls, caller_of,
-                            digest_lines, is_running, is_stuck, needs_you, quiet_times, run_time, running_agents,
-                            session_questions, skill_loads, waiting_sessions)
+                            calls_of, digest_lines, is_running, is_stuck, needs_you, quiet_times, run_time,
+                            running_agents, session_questions, skill_loads, waiting_sessions, with_calls)
 from seen_state import SEEN_FILE, SeenState
 
 REFRESH_MS = 2000
@@ -66,11 +66,12 @@ BLANK = ([], "")
 # Data from the session files
 
 
-def turn_nodes(rows):
+def turn_nodes(session):
     """Return the calls and skills since the last prompt, and older calls that still run, oldest first."""
+    rows = session["rows"]
     prompts = [sessions.row_time(row) for row in rows if row[1] == "prompt"]
     since = prompts[-1] if prompts else 0
-    calls = [call for call in agent_calls(rows) if call["start"] >= since or is_running(call)]
+    calls = [call for call in calls_of(session) if call["start"] >= since or is_running(call)]
     shown = {call["id"] for call in calls}
     skills = [skill for skill in skill_loads(rows) if skill["start"] >= since or skill["call"] in shown]
     return sorted(calls + skills, key=lambda node: node["start"])
@@ -243,7 +244,7 @@ def call_segments(call, quiet=None):
 def now_segment(session, size, quiet):
     """Return what the session needs, else its stuck agent, else its running agent, else its last result.
     quiet is {call id: quiet seconds} of the session."""
-    calls = agent_calls(session["rows"])
+    calls = calls_of(session)
     running = [call for call in calls if is_running(call)]
     stuck = [call for call in running if is_stuck(quiet.get(call["id"]))]
     ended = [call for call in calls if call["end"]]
@@ -269,7 +270,7 @@ def header_lines(app, width):
     """Return htop meters: sessions by status, agent calls today, and agent time today by model."""
     size = max(min(width // 3, 40), 10)
     counts = Counter(session["status"] for session in app.every)
-    calls = [call for s in app.every for call in agent_calls(s["rows"]) if call["start"] >= today_start()]
+    calls = [call for s in app.every for call in calls_of(s) if call["start"] >= today_start()]
     running, models = sum(map(is_running, calls)), model_times(calls)
     statuses = " ".join(f"{counts[s]} {text.lower()}" for s, (text, _) in STATUS_LOOK.items() if counts[s])
     model_text = "  ".join(f"{name} {sessions.duration(seconds)}" for name, seconds in models)
@@ -398,7 +399,7 @@ def tree_lines(session, running_only, seen_time, quiet, tools, width):
     running call that has a tool in tools. quiet is {call id: quiet seconds} and tools is
     {call id: (tool name, argument, seconds)} of the session."""
     lines = []
-    for prefix, node in call_tree(turn_nodes(session["rows"]), running_only):
+    for prefix, node in call_tree(turn_nodes(session), running_only):
         lines.append(([new_mark(node_is_new(node, seen_time)), node_badge(node), (" " + prefix, "dim")]
                       + node_segments(node, quiet.get(node.get("id"))), ""))
         if node.get("id") in tools and is_running(node):
@@ -424,7 +425,7 @@ def tool_note(app, width):
 
 def panel_lines(session, width):
     """Return 7 lines about the selected session, for under the wide list."""
-    calls = agent_calls(session["rows"])
+    calls = calls_of(session)
     rows = [("Goal", session["goal"], "")] if session["goal"] else []
     if needs_you(session):
         rows.append(("Needs you", needs_you(session), "yellow"))
@@ -565,7 +566,7 @@ def agents_view(app, width):
 
 def ended_calls_text(session):
     """Return the ended calls of the current turn as "✓ writer draft API docs 4m, ..."."""
-    calls = [node for node in turn_nodes(session["rows"]) if node["kind"] == "call" and node["end"]]
+    calls = [node for node in turn_nodes(session) if node["kind"] == "call" and node["end"]]
     return ", ".join(f"{call_mark(call)[0]}{call['agent']} {call['task']} {sessions.duration(run_time(call))}"
                      for call in calls)
 
@@ -686,6 +687,7 @@ class App:
         self.finder = finder or TranscriptFinder(PROJECTS_ROOT)
         self.tool_cache = ToolCache()
         self.quiet = {}  # session path -> {call id: seconds since its transcript changed}; see reload
+        self.tools = {}  # session path -> the result of tools_of, until the next reload
         self.seen = seen or SeenState(SEEN_FILE, time.time())
         self.view, self.tab, self.selected, self.first = "list", "summary", 0, 0
         self.help = False  # The help overlay: it shows over any view and the next key closes it.
@@ -703,9 +705,12 @@ class App:
     def reload(self, keep=None):
         """Read the session files again. Keep the same session selected, or select the session at path keep."""
         path = keep or (self.sessions[self.selected]["path"] if self.sessions else None)
-        _, self.every, shown = self.load_sessions(self.show_done, self.sort_order)
-        self.sessions = [session for session in shown if self.matches(session)]
+        _, every, shown = self.load_sessions(self.show_done, self.sort_order)
+        self.every = with_calls(every)
+        by_path = {session["path"]: session for session in self.every}
+        self.sessions = [by_path[session["path"]] for session in shown if self.matches(session)]
         self.quiet = quiet_times(self.finder, self.every, time.time())
+        self.tools = {}
         paths = [session["path"] for session in self.sessions]
         self.selected = paths.index(path) if path in paths else min(self.selected, max(len(paths) - 1, 0))
 
@@ -713,10 +718,15 @@ class App:
         return self.quiet.get(session["path"], {})
 
     def tools_of(self, session):
-        """Return {call id: (tool name, argument, seconds)} for the running calls of the session. It reads
-        the transcripts of this session only, and a file again only when its size or time changed."""
+        """Return {call id: (tool name, argument, seconds)} for the running calls of the session. It reads the
+        transcripts of this session once for each reload, and a file again only when its size or time changed."""
+        if session["path"] not in self.tools:
+            self.tools[session["path"]] = self.read_tools(session)
+        return self.tools[session["path"]]
+
+    def read_tools(self, session):
         now, found = time.time(), {}
-        for call in (call for call in agent_calls(session["rows"]) if is_running(call)):
+        for call in (call for call in calls_of(session) if is_running(call)):
             path = self.finder.transcript(session.get("session_id", ""), call)
             tool = self.tool_cache.current_tool(path, now)
             found.update({call["id"]: tool} if tool else {})

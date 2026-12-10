@@ -4,7 +4,9 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
+import agent_tracking
 import sessions
 import sessions_tui
 from seen_state import SeenState
@@ -454,3 +456,14 @@ class DigestViewTest(unittest.TestCase):
         app = make_app()
         app.help = True
         self.assertIn("Digest", "\n".join(screen_text(app, 60)))
+
+
+class RefreshTest(unittest.TestCase):
+    def test_one_refresh_joins_each_log_and_reads_tools_once(self):
+        app = make_app(*SESSIONS, files={"#tests0": quiet_file(10)})
+        with mock.patch.object(agent_tracking, "agent_calls", wraps=agent_tracking.agent_calls) as joins, \
+                mock.patch.object(app, "read_tools", wraps=app.read_tools) as reads:
+            app.reload()
+            text = "\n".join(screen_text(app, 120))
+        self.assertEqual((joins.call_count, reads.call_count), (len(SESSIONS), 1))
+        self.assertIn("run integration tests", text)

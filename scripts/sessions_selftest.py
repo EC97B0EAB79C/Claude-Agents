@@ -229,11 +229,18 @@ def check_stop_probe(root, failures):
 
 
 def check_git_fault_once(root, failures):
-    """With no git, each hook event would log the same fault. The log must hold it once."""
+    """With no git in a work tree, the hook does not know the branch: it skips each event, so that it does not
+    write the file of another branch, and the log holds the fault once. A folder outside git needs no git."""
     env = {**make_env(root / "nogit"), "PATH": "/nonexistent"}
+    project, sessions_folder = Path(env["CLAUDE_PROJECT_DIR"]), Path(env["SESSIONS_DIR"])
+    (project / ".git").mkdir()
     for _ in range(3):
         send(env, PROMPT)
-    expect("git_fault_logged_once", len(hook_log_rows(env, "git")), 1, failures)
+    skipped = (len(hook_log_rows(env, "git")), list(sessions_folder.glob("*.md")) if sessions_folder.exists() else [])
+    (project / ".git").rmdir()
+    send(env, PROMPT)
+    actual = skipped + ((sessions_folder / "project--session.md").exists(),)
+    expect("git_fault_logged_once_and_event_skipped", actual, (1, [], True), failures)
 
 
 def age_files(paths, seconds):
@@ -514,11 +521,120 @@ def check_ask_rows(root, failures):
     seen.append(pending_whos(log_file))
     rows = [line.split(" | ")[1:] for line in log_file.read_text().splitlines()]
     asks = [row for row in rows if row[0] == "ask"]
-    wanted = [["worker", "tester"], ["tester"], [], ("main", "Which / one?"), []]
+    wanted = [["worker @a1", "tester @a2"], ["tester @a2"], [], ("main", "Which / one?"), []]
     expect("ask_rows_pending", seen, wanted, failures)
     expect("ask_row_fields", (asks[0], asks[-1][:2], [r for r in rows if r[0] == "answered"]),
-           (["ask", "-", "worker", "allow Bash? npm test", ""], ["ask", "#q12345"],
-            [["answered", "-", "worker", "-", ""], ["answered", "-", "*", "-", ""]]), failures)
+           (["ask", "-", "worker @a1", "allow Bash? npm test", ""], ["ask", "#q12345"],
+            [["answered", "-", "worker @a1", "-", ""], ["answered", "-", "*", "-", ""]]), failures)
+
+
+def check_same_type_asks(root, failures):
+    """Two agents of one type run at the same time. A tool event of the one that did not ask leaves the question
+    open. When the user answers one of two questions, Needs you shows the other, and the session still waits."""
+    env = make_env(root / "sametype")
+    session_file = Path(env["SESSIONS_DIR"]) / "project--session.md"
+    permission = {"hook_event_name": "PermissionRequest", "tool_name": "WebFetch", "tool_input": {"description": "x"}}
+    tool_done = {"hook_event_name": "PostToolUse", "tool_name": "Read", "tool_response": {}}
+    seen = []
+    send(env, PROMPT)
+    send(env, {**permission, "agent_type": "brainstormer", "agent_id": "web1"})
+    send(env, {**tool_done, "agent_type": "brainstormer", "agent_id": "deep2"})
+    seen.append((header_value(session_file, "Status"), pending_whos(session_file.with_suffix(".log"))))
+    send(env, {**permission, "agent_type": "brainstormer", "agent_id": "deep2"})
+    send(env, {**tool_done, "agent_type": "brainstormer", "agent_id": "web1"})
+    seen.append((header_value(session_file, "Status"), header_value(session_file, "Needs you")))
+    send(env, {**tool_done, "agent_type": "brainstormer", "agent_id": "deep2"})
+    seen.append((header_value(session_file, "Status"), header_value(session_file, "Needs you")))
+    wanted = [("waiting for you", ["brainstormer @web1"]),
+              ("waiting for you", "Notice: brainstormer @deep2 asks: allow WebFetch? x"), ("working", "none")]
+    expect("same_type_asks_by_agent_id", seen, wanted, failures)
+
+
+def check_idle_notice(root, failures):
+    """The idle notice asks nothing: the session keeps working, and the Stop after the agents settles it."""
+    env = make_env(root / "idle")
+    session_file = Path(env["SESSIONS_DIR"]) / "project--session.md"
+    send(env, PROMPT)
+    send(env, {"hook_event_name": "Notification", "message": "Claude is waiting for your input",
+               "notification_type": "idle_prompt"})
+    seen = [(header_value(session_file, "Status"), header_value(session_file, "Needs you"))]
+    send(env, {"hook_event_name": "Stop", "last_assistant_message": "All finished."})
+    seen.append(header_value(session_file, "Status"))
+    expect("idle_notice_keeps_working", seen, [("working", "none"), "done"], failures)
+
+
+def write_session_file(path, session_id, status, extra=""):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"# project / session\nStatus: {status}\nGoal: fix login\nNeeds you: none\n"
+                    f"Session: {session_id}\nName: Login fix\n{extra}")
+
+
+def check_new_session_in_old_file(root, failures):
+    """A new session in a hook file of an earlier session gets the prompt as Goal and loses the old Name."""
+    env = make_env(root / "newsession")
+    session_file = Path(env["SESSIONS_DIR"]) / "project--session.md"
+    write_session_file(session_file, "old-session", "done")
+    send(env, {**PROMPT, "prompt": "Add CSV export"})
+    actual = [header_value(session_file, key) for key in ("Status", "Goal", "Name", "Session")]
+    expect("new_session_resets_goal_and_name", actual, ["working", "Add CSV export", "", SESSION_ID], failures)
+
+
+def check_done_auditor_prompt(root, failures):
+    """A prompt after auditor work that is done sets working and closes the State section, so that the file is
+    a hook file again. Open auditor work keeps its State section and its Goal."""
+    env = make_env(root / "auditordone")
+    session_file = Path(env["SESSIONS_DIR"]) / "project--session.md"
+    write_session_file(session_file, "old-session", "done", "\n## Done\n- Task 1\n\n## State\n- Route: worker\n")
+    send(env, PROMPT)
+    text = session_file.read_text()
+    closed = (header_value(session_file, "Status"), "## State" in text, sessions.CLOSED_STATE in text, "- Task 1" in text)
+    send(env, {"hook_event_name": "Stop", "last_assistant_message": "All finished."})
+    closed += (header_value(session_file, "Status"),)
+    write_session_file(session_file, "old-session", "blocked", "\n## State\n- Route: worker\n")
+    send(env, PROMPT)
+    kept = (header_value(session_file, "Status"), header_value(session_file, "Goal"), "## State" in session_file.read_text())
+    expect("done_auditor_prompt_closes_state", (closed, kept),
+           (("working", False, True, True, "done"), ("working", "fix login", True)), failures)
+
+
+def check_second_session(root, failures):
+    """A second session on a branch whose file a running session owns gets its own file. When the first session
+    ends, its Session line is empty, and a third session takes the shared file."""
+    env = make_env(root / "second")
+    sessions_folder = Path(env["SESSIONS_DIR"])
+    shared = sessions_folder / "project--session.md"
+    second = {**PROMPT, "session_id": "second-session"}
+    send(env, PROMPT)
+    send(env, second)
+    send(env, {"hook_event_name": "Stop", "session_id": "second-session", "last_assistant_message": "Which one?"})
+    own = sessions_folder / "project--session--second-s.md"
+    seen = [(header_value(shared, "Session"), header_value(shared, "Status")),
+            (header_value(own, "Session"), header_value(own, "Status"))]
+    send(env, {"hook_event_name": "SessionEnd"})
+    send(env, {**PROMPT, "session_id": "third-session"})
+    seen.append((header_value(shared, "Session"), header_value(own, "Session")))
+    wanted = [(SESSION_ID, "working"), ("second-session", "waiting for you"), ("third-session", "second-session")]
+    expect("second_session_gets_own_file", seen, wanted, failures)
+
+
+def check_detached_head(root, failures):
+    """A detached HEAD writes the detached file, and never the newest file, which belongs to another branch."""
+    env = make_env(root / "detached")
+    project, sessions_folder = Path(env["CLAUDE_PROJECT_DIR"]), Path(env["SESSIONS_DIR"])
+    try:
+        git_in(project, "init", "-q")
+        git_in(project, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false",
+               "commit", "-q", "--allow-empty", "-m", "start")
+        git_in(project, "checkout", "-q", "--detach")
+    except (OSError, subprocess.CalledProcessError):
+        print("skip detached_head_own_file: git is not available")
+        return
+    other = sessions_folder / "project--other.md"
+    write_session_file(other, "other-session", "done")
+    before = other.read_text()
+    send(env, PROMPT)
+    actual = (other.read_text() == before, (sessions_folder / "project--detached.md").exists())
+    expect("detached_head_own_file", actual, (True, True), failures)
 
 
 def check_notification_asks(root, failures):
@@ -586,7 +702,9 @@ def main() -> int:
     checks = [check_cases, check_parallel_hooks, check_stop_probe, check_git_fault_once, check_stale,
               check_waiting_for_agents, check_done_with_open_call, check_status_tables,
               check_sort_orders, check_heartbeat, check_ask_rows, check_old_log_without_ask, check_branch_change,
-              check_notification_asks, check_lock_busy, check_lock_fallbacks, check_atomic_write]
+              check_notification_asks, check_same_type_asks, check_idle_notice, check_new_session_in_old_file,
+              check_done_auditor_prompt, check_second_session, check_detached_head, check_lock_busy,
+              check_lock_fallbacks, check_atomic_write]
     try:
         for check in checks:
             guarded(check, root, failures)

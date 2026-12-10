@@ -4,6 +4,8 @@
 Each session has two files in the sessions folder:
   <project>--<branch>.md   the session file: Status, Goal, Needs you, and Name, then the auditor sections
   <project>--<branch>.log  one line for each prompt and each agent call
+The branch is "detached" for a detached HEAD. If another session that still runs owns the file of the
+branch, a second session gets <project>--<branch>--<first 8 characters of its session id>.md.
 The hooks make the session file at the first prompt and keep Status current. The auditor
 writes the Done and Decisions sections. The sessions folder is $SESSIONS_DIR, else
 <vault>/Agent/sessions if the vault is linked, else ~/.claude/agent-sessions.
@@ -60,7 +62,10 @@ HOOK_LOCK = Path.home() / ".claude" / "sessions-hook.lock"
 LOCK_WAIT = 3.0  # Seconds. A hook that waits longer goes on without the lock: a late row beats a hung tool call.
 LOCK_POLL = 0.05
 GIT_TIMEOUT = 3  # A slow or hung git must not hold up each tool call.
+DETACHED = "detached"  # The branch name of a detached HEAD: a rebase, a bisect, or a checked out commit.
 TAIL_BYTES = 1024 * 1024  # Claude Code writes the session name again near the end of the transcript.
+CLOSED_STATE = "## Closed state"  # The State section of auditor work that was done when a new prompt came.
+SESSION_ID_LENGTH = 8  # Of the session id in the name of a second session file on one branch.
 
 
 def sessions_dir(project):
@@ -85,23 +90,65 @@ def register(folder):
             file.write(folder + "\n")
 
 
-def session_path(project, branch):
+def session_path(project, branch, session_id=""):
+    """Return the session file of the folder, the branch, and the session. If another session that still runs
+    owns the file of the branch, this session gets its own file, so that two sessions do not write one file."""
     project = Path(project).resolve()
     folder = sessions_dir(project)
-    if not branch:  # A folder that holds more than one repository: use its newest session.
-        found = sorted(folder.glob(f"{project.name}--*.md"), key=lambda path: path.stat().st_mtime)
-        return found[-1] if found else folder / f"{project.name}--session.md"
-    return folder / f"{project.name}--{branch.replace('/', '-')}.md"
+    shared = folder / f"{project.name}--{(branch or 'session').replace('/', '-')}.md"
+    own = shared.with_name(f"{shared.stem}--{session_id[:SESSION_ID_LENGTH]}.md")
+    if not branch:  # A folder that holds more than one repository: use its newest file that is free.
+        found = sorted(folder.glob(f"{project.name}--*.md"), key=lambda path: path.stat().st_mtime, reverse=True)
+        taken = shared.exists() and session_id  # Else the file is free: it was not found, or no session asks.
+        return next((path for path in found if not owned_by_other(path, session_id)), own if taken else shared)
+    if session_id and (own.exists() or owned_by_other(shared, session_id)):
+        return own
+    return shared
+
+
+def owned_by_other(path, session_id):
+    """Say if another session that still runs writes the session file: it works, or it waits for the user.
+    A session that ended clears its Session line, and a working session with no event for STALE_AFTER
+    may be closed: their files are free."""
+    try:
+        header = read_header(path.read_text())
+    except FileNotFoundError:
+        return False
+    owner, status = header.get("session", ""), header.get("status", "").lower()
+    if owner in ("", session_id):
+        return False
+    return status == "waiting for you" or (status == "working" and time.time() - last_event_time(path) < STALE_AFTER)
+
+
+def last_event_time(path):
+    """Return the time of the last hook event of a session: the mtime of its log, or of its file."""
+    return max(file.stat().st_mtime for file in (path, path.with_suffix(".log")) if file.exists())
+
+
+class GitFailed(Exception):
+    """git did not tell the branch of a work tree, so the session file of the event is not known."""
+
+
+def inside_work_tree(project):
+    """Say if the folder or a parent folder has .git. It needs no git, so that a folder outside git
+    still works when git is missing."""
+    folder = Path(project).resolve()
+    return any((parent / ".git").exists() for parent in (folder, *folder.parents))
 
 
 def git_branch(project):
+    """Return the branch of the folder, DETACHED for a detached HEAD, or "" for a folder outside git.
+    Raise GitFailed if git cannot tell the branch of a work tree."""
+    if not inside_work_tree(project):
+        return ""
     try:
         result = subprocess.run(["git", "-C", str(project), "branch", "--show-current"],
                                 capture_output=True, text=True, timeout=GIT_TIMEOUT)
     except (OSError, subprocess.SubprocessError) as error:  # No git, or git timed out.
-        hook_log_once("git", "", f"{type(error).__name__}: {error}")
-        return ""
-    return result.stdout.strip()
+        raise GitFailed(f"{type(error).__name__}: {error}") from error
+    if result.returncode != 0:
+        raise GitFailed(result.stderr.strip() or f"git ended with exit code {result.returncode}")
+    return result.stdout.strip() or DETACHED
 
 
 # Log: one row for each hook event. Fields: time | event | call id | agent | text | more
@@ -110,7 +157,8 @@ def git_branch(project):
 # id of an agent call for a skill that its agent file preloads). In a subagent, more is
 # "from <agent type> @<agent id>". The end row and the launch row of an agent call have one more
 # field: the model that ran the call. An ask row holds a question to the user: the call id (or -),
-# who asks (main or the agent type), and the same 100 characters that Needs you holds. An answered
+# who asks (main, or "<agent type> @<agent id>"; older logs have the agent type only), and the same
+# 100 characters that Needs you holds. An answered
 # row (call id -, agent who or *, text -) closes the open asks of who, or all of them for *.
 # Logs from before ask rows have none: the viewers then use the Needs you line.
 
@@ -151,8 +199,12 @@ def handle_hook(event):
     if event.get("prompt", "").startswith("<task-notification>"):
         return  # Claude Code sends the result of a background agent as a prompt. The user did not write it.
     project = os.environ.get("CLAUDE_PROJECT_DIR") or event.get("cwd", ".")
-    branch = git_branch(project)  # Before the lock: git is slow, and the lock must be held a short time.
-    path = session_path(project, branch)
+    try:
+        branch = git_branch(project)  # Before the lock: git is slow, and the lock must be held a short time.
+    except GitFailed as error:
+        hook_log_once("git", "", str(error))
+        return  # Without the branch, the hook cannot tell which session file is the file of this session.
+    path = session_path(project, branch, event.get("session_id", ""))
     title = f"{Path(project).resolve().name} / {branch or 'no branch'}"
     work = read_before_lock(event, project, path, title)
     with hook_lock():
@@ -325,12 +377,14 @@ def update_status(event, work):
             return
         path.parent.mkdir(parents=True, exist_ok=True)
         write_atomic(path, f"# {work.title}\nStatus: working\nGoal: {clean(event.get('prompt', ''))}\nNeeds you: none\n")
+    if name == "UserPromptSubmit":
+        close_done_state(path)
     text = path.read_text()
     header, by_auditor = read_header(text), "## State" in text
     status, needs = header.get("status", "").lower(), header.get("needs you", "none")
     changes = {"Session": event.get("session_id", "")}
-    if name == "UserPromptSubmit" and not (by_auditor and status == "done"):
-        changes.update({"Status": "working", "Needs you": "none"})
+    if name == "UserPromptSubmit":
+        changes.update(prompt_changes(event, header, by_auditor))
     if work.session_title:
         changes["Name"] = clean(work.session_title)
     if name == "Stop" and needs.startswith(NOTICE):
@@ -338,16 +392,71 @@ def update_status(event, work):
     if name == "Stop" and status == "working":
         waiting_for_agents = bool(running_calls(read_log(path.with_suffix(".log")), time.time()))
         changes.update(stop_changes(event.get("last_assistant_message"), by_auditor, waiting_for_agents))
-    who, asked = event.get("agent_type") or "main", question(event)
-    if asked and status == "working":
-        changes.update({"Status": "waiting for you", "Needs you": f"{NOTICE}{who} asks: {clean(asked)}"})
-    if name in ("PostToolUse", "PostToolUseFailure") and needs.startswith(f"{NOTICE}{who} asks: "):
-        changes.update({"Status": "working", "Needs you": "none"})  # The agent that asked runs again.
-    if name == "SessionEnd" and not by_auditor:
-        changes.update({"Status": "exited", "Needs you": "none"})
-    if name == "SessionEnd" and by_auditor and status == "working":
-        changes.update({"Status": "waiting for you", "Needs you": "The session ended. Say continue in a new session."})
+    changes.update(question_changes(event, header, path.with_suffix(".log")))
+    if name == "SessionEnd":
+        changes.update(session_end_changes(by_auditor, status))
     write_header(path, changes)
+
+
+def close_done_state(path):
+    """Rename the State section of auditor work that is done, because a new prompt starts new work. The hooks
+    then keep the file like a file of their own, and auditor Start step 2 finds no open work in it."""
+    text = path.read_text()
+    if "## State" in text and read_header(text).get("status", "").lower() == "done":
+        write_atomic(path, re.sub(r"^## State\b.*$", CLOSED_STATE, text, flags=re.M))
+
+
+def prompt_changes(event, header, by_auditor):
+    """Return the header changes for a prompt. In a file of an earlier session, the new session loses the
+    Name of the earlier one, and in a file of the hooks, it gets the prompt as Goal. The auditor writes
+    the Goal of its own file."""
+    changes = {"Status": "working", "Needs you": "none"}
+    if header.get("session", "") != event.get("session_id", ""):
+        if header.get("name"):
+            changes["Name"] = ""
+        if not by_auditor:
+            changes["Goal"] = clean(event.get("prompt", ""))
+    return changes
+
+
+def asker(event):
+    """Return who asks or answers in an event: main, or the agent type and id of a subagent. The id keeps
+    two agents of one type apart, so that a tool call of one does not answer the question of the other."""
+    agent_type, agent_id = event.get("agent_type"), event.get("agent_id")
+    if not agent_type:
+        return "main"
+    return f"{agent_type} @{agent_id}" if agent_id else agent_type
+
+
+def question_changes(event, header, log):
+    """Return the header changes for a question, or for a tool event of the agent that asked, which means
+    that the user answered. Then Needs you shows the oldest open question of another agent, if any."""
+    who, asked = asker(event), question(event)
+    status, needs = header.get("status", "").lower(), header.get("needs you", "none")
+    if asked and status == "working":
+        return {"Status": "waiting for you", "Needs you": notice(who, clean(asked))}
+    answered = event["hook_event_name"] in ("PostToolUse", "PostToolUseFailure") and needs.startswith(notice(who))
+    if not answered:
+        return {}
+    others = [(row_who, text) for _, row_who, text in pending_questions(read_log(log)) if row_who != who]
+    if others:
+        return {"Needs you": notice(*others[0])}
+    return {"Status": "working", "Needs you": "none"}
+
+
+def notice(who, text=""):
+    """Return the Needs you text of a question that the hook writes. With no text, return its start."""
+    return f"{NOTICE}{who} asks: {text}"
+
+
+def session_end_changes(by_auditor, status):
+    """Return the header changes at the end of a session. The empty Session line tells that no session
+    writes the file now, so that the next session on this branch can take it."""
+    if not by_auditor:
+        return {"Session": "", "Status": "exited", "Needs you": "none"}
+    if status == "working":
+        return {"Session": "", "Status": "waiting for you", "Needs you": "The session ended. Say continue in a new session."}
+    return {"Session": ""}
 
 
 def reply_is_question(message: str) -> bool:
@@ -392,7 +501,7 @@ def question(event):
     """Return the question that a hook event asks the user, or "" if it asks none."""
     name, tool_input = event["hook_event_name"], event.get("tool_input") or {}
     if name == "Notification":
-        return event.get("message", "")
+        return "" if is_idle_notice(event) else event.get("message", "")
     if name == "PermissionRequest":
         detail = tool_input.get("command") or tool_input.get("file_path") or tool_input.get("description", "")
         return f"allow {event.get('tool_name')}? {detail}"
@@ -455,7 +564,7 @@ def write_header(path, changes):
             index = max(i for i in range(end) if lines[i].strip()) + 1
             lines.insert(index, "")
             end += 1
-        lines[index] = f"{key}: {value}"
+        lines[index] = f"{key}: {value}".rstrip()
     text = "\n".join(lines) + "\n"
     if text != path.read_text():
         write_atomic(path, text)
@@ -480,9 +589,9 @@ def call_rows(event, rows, project):
 def question_rows(event, rows):
     """Return the ask row of a question, or the answered row that closes open asks, like the Needs you
     line of update_status: a tool event of the agent that asked, Stop, and SessionEnd close them."""
-    name, who = event.get("hook_event_name"), event.get("agent_type") or "main"
+    name, who = event.get("hook_event_name"), asker(event)
     asked, open_by = question(event), {row_who for _, row_who, _ in pending_questions(rows)}
-    if asked and not (name == "Notification" and (who in open_by or is_idle_notice(event))):
+    if asked and not (name == "Notification" and who in open_by):
         call_id = "#" + event["tool_use_id"][-6:] if event.get("tool_use_id") else "-"
         return [["ask", call_id, who, asked, ""]]
     if name in ("PostToolUse", "PostToolUseFailure") and who in open_by:
@@ -732,9 +841,8 @@ def status_with_calls(status, updated, now, has_running_call):
 def read_session(path):
     text = path.read_text()
     lines, header = text.splitlines(), read_header(text)
-    log = path.with_suffix(".log")
-    rows = read_log(log)
-    updated = max(p.stat().st_mtime for p in (path, log) if p.exists())
+    rows = read_log(path.with_suffix(".log"))
+    updated = last_event_time(path)
     status = header.get("status", "unknown").lower()
     now = time.time()
     if "## State" not in text:  # An auditor session writes its own status.
@@ -847,7 +955,12 @@ def main(args):
         sys.exit(sessions_selftest.main())
     elif args[:1] == ["path"]:
         branch = args[2] if args[1:2] == ["--branch"] else ""
-        path = session_path(Path.cwd(), branch or git_branch(Path.cwd()))
+        try:
+            branch = branch or git_branch(Path.cwd())
+        except GitFailed as error:
+            sys.exit(f"git failed: {error}")
+        # Claude Code gives its commands the session id, so that a second session on the branch finds its own file.
+        path = session_path(Path.cwd(), branch, os.environ.get("CLAUDE_CODE_SESSION_ID", ""))
         path.parent.mkdir(parents=True, exist_ok=True)
         print(path)
     elif args[:1] == ["digest"]:
