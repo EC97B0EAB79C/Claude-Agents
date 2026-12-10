@@ -252,6 +252,36 @@ def check_stale(root, failures):
     expect("auditor_not_stale", sessions.read_session(session_file)["status"], "working", failures)
 
 
+def git_in(folder, *arguments):
+    subprocess.run(["git", "-C", str(folder), *arguments], check=True, capture_output=True)
+
+
+def check_branch_change(root, failures):
+    """After a branch change in the middle of a turn, the next tool event moves the file to the new
+    branch. With the file of the new branch present, a tool event does not look for old files."""
+    env = make_env(root / "branch")
+    project, sessions_folder = Path(env["CLAUDE_PROJECT_DIR"]), Path(env["SESSIONS_DIR"])
+    try:
+        git_in(project, "init", "-q")
+        git_in(project, "checkout", "-q", "-b", "a")
+    except (OSError, subprocess.CalledProcessError):
+        print("skip branch_change_moves_file: git is not available")
+        return
+    send(env, PROMPT)
+    git_in(project, "checkout", "-q", "-b", "b")
+    send(env, AGENT_CALL)
+    old, new = sessions_folder / "project--a.md", sessions_folder / "project--b.md"
+    rows = new.with_suffix(".log").read_text() if new.with_suffix(".log").exists() else ""
+    actual = (old.exists(), old.with_suffix(".log").exists(), new.exists(), " | prompt | " in rows, " | start | " in rows)
+    expect("branch_change_moves_file", actual, (False, False, True, True, True), failures)
+    stray = sessions_folder / "project--c.md"  # A file of an earlier branch, with the session id.
+    stray.write_text(f"# project / c\nStatus: working\nSession: {SESSION_ID}\nNeeds you: none\n")
+    send(env, {"hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_response": {}})
+    kept = stray.exists()
+    send(env, PROMPT)
+    expect("tool_event_skips_placeholder_search", (kept, stray.exists()), (True, False), failures)
+
+
 def check_heartbeat(root, failures):
     """A hook event with no log row moves the mtime of the log, and not the mtime of the session file."""
     env = make_env(root / "heartbeat")
@@ -340,6 +370,7 @@ def main() -> int:
     check_stop_probe(root, failures)
     check_stale(root, failures)
     check_heartbeat(root, failures)
+    check_branch_change(root, failures)
     check_lock_busy(root, failures)
     check_lock_fallbacks(root, failures)
     check_atomic_write(root, failures)

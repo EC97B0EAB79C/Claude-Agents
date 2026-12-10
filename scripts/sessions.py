@@ -41,6 +41,7 @@ TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
 NOTICE = "Notice: "  # Marks a Needs you line that the hook wrote for a question.
 STATUS_EVENTS = ("UserPromptSubmit", "Stop", "Notification", "SessionEnd", "PermissionRequest",
                  "PreToolUse", "PostToolUse", "PostToolUseFailure")
+PLACEHOLDER_EVENTS = ("UserPromptSubmit", "Stop", "SessionEnd")  # Events that look for a file of an earlier branch.
 AGENT_TOOLS = ("Agent", "Task", "SendMessage")
 REGISTRY = Path.home() / ".claude" / "agent-sessions-folders.txt"
 HOOK_LOG = Path.home() / ".claude" / "sessions-hook.log"
@@ -147,7 +148,8 @@ def touch_heartbeat(log):
 
 
 def record_event(event, project, path, title):
-    move_placeholders(path, event.get("session_id", ""), title)
+    if not path.exists() or event.get("hook_event_name") in PLACEHOLDER_EVENTS:  # Else it reads each project file.
+        move_placeholders(path, event.get("session_id", ""), title)
     if event.get("hook_event_name") in STATUS_EVENTS:
         update_status(path, event, title)
     if path.exists():
