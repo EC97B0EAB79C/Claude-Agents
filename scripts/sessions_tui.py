@@ -16,18 +16,15 @@ from collections import Counter
 from pathlib import Path
 
 import sessions
-from agent_tracking import (QUIET_AFTER, ToolCache, TranscriptFinder, agent_calls, caller_of, is_running, is_stuck, quiet_times,
-                            run_time, running_agents, skill_loads)
+from agent_tracking import (PROJECTS_ROOT, QUIET_AFTER, STATUS_LOOK, ToolCache, TranscriptFinder, agent_calls, caller_of,
+                            digest_lines, is_running, is_stuck, needs_you, quiet_times, run_time, running_agents,
+                            session_questions, skill_loads, waiting_sessions)
 from seen_state import SEEN_FILE, SeenState
 
 REFRESH_MS = 2000
-PROJECTS_ROOT = Path.home() / ".claude" / "projects"
 NARROW_WIDTH = 100
+DIGEST_WIDTH = 40  # The digest is made for a phone: it stays this wide on a wide terminal too.
 PANEL_MIN_HEIGHT = 20  # Under this height, the panel would push the key bar and the search prompt out.
-# The order must match sessions.STATUS_ORDER: the meters use it.
-STATUS_LOOK = {"waiting for you": ("WAIT", "yellow"), "blocked": ("BLOCK", "red"),
-               "working": ("WORK", "green"), "stale": ("STALE", "magenta"),
-               "done": ("✓DONE", "cyan"), "exited": ("✕EXIT", "white")}
 DIM_STATUSES = ("exited",)  # The badge of a closed session is dim, so that it does not look like a finished task.
 MODEL_COLORS = {"haiku": "cyan", "sonnet": "blue", "opus": "magenta", "fable": "green"}
 SORT_NOTE_WIDTH = 14  # Room that the key bar keeps for "sort: updated".
@@ -49,12 +46,13 @@ DETAIL_KEYS = [("Tab", "Summary/Log"), ("↑↓", "Scroll"), ("q", "Back")]
 INBOX_KEYS = [("Enter", "Go to session"), ("n", "Back"), ("↑↓", "Move"), ("q", "Quit")]
 # The list has keys that the key bar cannot show in 40 columns, so "?" opens this overlay.
 HELP_KEYS = [("↑↓ j k", "Select, or scroll"), ("Enter", "Open detail, and mark its session seen"), ("m", "Mark all seen"), ("t", "All calls or running"),
-             ("Tab", "Summary or Log"), ("g", "Running agents"), ("n", "Waiting inbox"), ("/", "Search"),
+             ("Tab", "Summary or Log"), ("g", "Running agents"), ("n", "Waiting inbox"), ("d", "Digest for a phone"), ("/", "Search"),
              ("f", "Filter by status"), ("s", "Change order"), ("a", "Show done, exited"), ("?", "This help"),
              ("Esc q", "Back, or quit"),
             ("▶!", f"Marks an agent whose transcript file did not change for {QUIET_AFTER // 60} min (shows quiet 7m)"),
             ("⚙", "Tool in use: a guess from the last tool call without result, under the running agents of the selected session")]
 KEY_SYMBOLS = {"Enter": "↵"}  # The keys-only key bar needs 4 columns less with this.
+DIGEST_KEYS = [("Enter", "Go to session"), ("d", "Back"), ("m", "Mark all seen"), ("q", "Quit")]
 AGENT_KEYS = [("Enter", "Go to session"), ("g", "Back to sessions"), ("/", "Search"), ("↑↓", "Move"), ("q", "Quit")]
 EFFORT_SHORT = {"medium": "med"}  # The model column has 11 columns: "sonnet:med".
 MIN_MODEL_WIDTH = 36  # Under this width, the agents view drops the model column too.
@@ -127,11 +125,6 @@ def section(text, heading):
         elif inside and line.strip():
             items.append(line.strip().removeprefix("- "))
     return items
-
-
-def needs_you(session):
-    """Return the Needs you text, or "" when the session needs nothing."""
-    return "" if session["needs"].lower() == "none" else session["needs"]
 
 
 def running_text(call):
@@ -320,7 +313,7 @@ def key_bar(app, keys, width):
 def key_notes(app):
     """Return the texts that the key bar shows after the keys: the sort order, the filters, and the search."""
     search = app.query and f'"{app.query}"'
-    if app.view == "inbox":
+    if app.view in ("inbox", "digest"):
         return []
     if app.view == "agents":
         return [search]
@@ -560,22 +553,6 @@ def agents_view(app, width):
     return top, body, (selected, selected) if items else None, bottom
 
 
-def session_questions(session):
-    """Return the open questions of the session: the pending ask rows, and the Needs you text if it is
-    not the copy of one of them. A log from before ask rows gives only the Needs you text."""
-    asked = [f"{who} asks: {text}" for _, who, text in sessions.pending_questions(session["rows"])]
-    needs = needs_you(session)
-    copies = {(sessions.NOTICE + text).strip() for text in asked}  # read_header strips the cut text.
-    return asked + ([needs] if needs and needs.strip() not in copies else [])
-
-
-def waiting_sessions(sessions_list):
-    """Return the sessions that wait for the user, the longest wait first. The wait starts when the
-    header changed to waiting: the header is rewritten only on change."""
-    waiting = [session for session in sessions_list if session["status"] == "waiting for you"]
-    return sorted(waiting, key=lambda session: session["header_time"])
-
-
 def ended_calls_text(session):
     """Return the ended calls of the current turn as "✓ writer draft API docs 4m, ..."."""
     calls = [node for node in turn_nodes(session["rows"]) if node["kind"] == "call" and node["end"]]
@@ -632,6 +609,17 @@ def inbox_view(app, width):
     return top, body, focus, inbox_footer(app, waiting, width) + key_bar(app, INBOX_KEYS, width)
 
 
+def digest_view(app, width):
+    """Return the digest: the same lines that sessions.py digest prints, with the session list reloaded."""
+    def quiet_of(session, call):
+        return app.quiet_of(session).get(call["id"])
+
+    body = [(line, "") for line in digest_lines(app.every, quiet_of, time.time(), min(width, DIGEST_WIDTH))]
+    top = [([("Digest", "cyan bold"), (" " + time.strftime("%H:%M"), "dim")], "")]
+    note = [BLANK, ([("same text: sessions.py digest", "dim")], "")]
+    return top, body, None, note + key_bar(app, DIGEST_KEYS, width)
+
+
 def help_view(width):
     """Return the list of all keys."""
     body = []
@@ -647,6 +635,8 @@ def build_screen(app, width, height):
         return help_view(width)
     if app.view == "inbox":
         return inbox_view(app, width)
+    if app.view == "digest":
+        return digest_view(app, width)
     if app.view == "detail" and app.sessions:
         return detail_view(app, width)
     if app.view == "agents":
@@ -777,7 +767,7 @@ class App:
             self.type_search(key)
         elif key == "?":
             self.help = True
-        elif key == "q" and self.view in ("agents", "inbox"):
+        elif key == "q" and self.view in ("agents", "inbox", "digest"):
             return False
         elif key in ("q", "\x1b") and self.view != "list":
             self.show("list")
@@ -791,16 +781,20 @@ class App:
             self.open_agent()
         elif key in ("\n", "\r", curses.KEY_ENTER) and self.view == "inbox":
             self.open_inbox_session()
+        elif key in ("\n", "\r", curses.KEY_ENTER) and self.view == "digest":
+            self.open_inbox_session()
         elif key in ("\n", "\r", curses.KEY_ENTER) and self.sessions and self.view != "detail":
             self.mark_seen(self.sessions[self.selected]["path"])
             self.show("detail")
-        elif key == "m" and self.view == "list":
+        elif key == "m" and self.view in ("list", "digest"):
             self.mark_seen()
         elif key == "g" and self.view in ("list", "agents"):
             self.show("list" if self.view == "agents" else "agents")
         elif key == "n" and self.view != "detail":
             self.show("list" if self.view == "inbox" else "inbox")
-        elif self.view != "list" and key in ("t", "f", "a", "s") or self.view in ("detail", "inbox") and key == "/":
+        elif key == "d" and self.view != "detail":
+            self.show("list" if self.view == "digest" else "digest")
+        elif self.view != "list" and key in ("t", "f", "a", "s") or self.view in ("detail", "inbox", "digest") and key == "/":
             pass  # A reload would change the list under the detail, and these keys do not act on the agents.
         elif key == "t":
             self.running_only = not self.running_only

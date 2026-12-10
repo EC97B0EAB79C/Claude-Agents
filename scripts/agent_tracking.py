@@ -7,6 +7,7 @@ finds the transcript file of a call under ~/.claude/projects.
 
 import json
 import re
+import textwrap
 import time
 from datetime import datetime
 from pathlib import Path
@@ -19,6 +20,16 @@ TOOL_ARGUMENT_WIDTH = 60
 TOOL_ARGUMENT_KEYS = ("command", "file_path", "pattern", "path", "url", "description", "skill", "subagent_type")
 # Words that look like a secret: a known key prefix, name=value with a secret name, or a long unbroken token.
 SECRET_WORD = re.compile(r"^(sk-|ghp_|gho_|xox|AKIA|Bearer$)|(token|secret|passw|key|auth)\w*=|^[A-Za-z0-9+_-]{24,}$", re.I)
+PROJECTS_ROOT = Path.home() / ".claude" / "projects"
+# The order must match sessions.STATUS_ORDER: the meters use it.
+STATUS_LOOK = {"waiting for you": ("WAIT", "yellow"), "blocked": ("BLOCK", "red"),
+               "working": ("WORK", "green"), "stale": ("STALE", "magenta"),
+               "done": ("✓DONE", "cyan"), "exited": ("✕EXIT", "white")}
+DIGEST_MAX_LINES = 12
+DIGEST_QUESTION_LINES = 2
+ANSI_CODES = {"bold": "1", "dim": "2"}
+for _index, _color in enumerate(("black", "red", "green", "yellow", "blue", "magenta", "cyan", "white")):
+    ANSI_CODES.update({_color: str(30 + _index), f"on_{_color}": str(40 + _index)})
 QUIET_AFTER = 5 * 60  # A running agent whose transcript did not change for this long counts as stuck.
 
 
@@ -255,3 +266,115 @@ class ToolCache:
             self.found[path] = (stamp, tool and (tool[0], tool[1], now - tool[2]))
         tool = self.found[path][1]
         return (tool[0], tool[1], max(now - tool[2], 0)) if tool else None
+
+
+def needs_you(session):
+    """Return the Needs you text, or "" when the session needs nothing."""
+    return "" if session["needs"].lower() == "none" else session["needs"]
+
+
+def session_questions(session):
+    """Return the open questions of the session: the pending ask rows, and the Needs you text if it is
+    not the copy of one of them. A log from before ask rows gives only the Needs you text."""
+    asked = [f"{who} asks: {text}" for _, who, text in sessions.pending_questions(session["rows"])]
+    needs = needs_you(session)
+    copies = {(sessions.NOTICE + text).strip() for text in asked}  # read_header strips the cut text.
+    return asked + ([needs] if needs and needs.strip() not in copies else [])
+
+
+def waiting_sessions(sessions_list):
+    """Return the sessions that wait for the user, the longest wait first. The wait starts when the
+    header changed to waiting: the header is rewritten only on change."""
+    waiting = [session for session in sessions_list if session["status"] == "waiting for you"]
+    return sorted(waiting, key=lambda session: session["header_time"])
+
+
+# Digest: a short summary for a phone. A line is a list of (text, style) segments. The style is a
+# word such as "bold yellow" or "black on_green": the TUI and digest_text both read it.
+
+
+def stuck_calls(session, quiet_of):
+    """Return (call, quiet seconds) for each running call of the session that is stuck."""
+    pairs = [(call, quiet_of(session, call)) for call in agent_calls(session["rows"]) if is_running(call)]
+    return [(call, quiet) for call, quiet in pairs if is_stuck(quiet)]
+
+
+def digest_head(session, tail, tail_style, width):
+    """Return the first line of an entry: the status word, the title cut to fit, and the tail."""
+    word = STATUS_LOOK.get(session["status"], ("?", "white"))
+    word, color = word[0].lstrip("✓✕"), word[1]
+    room = max(width - len(word) - len(tail) - 2, 4)
+    title = session["title"] if len(session["title"]) <= room else session["title"][:room - 1] + "…"
+    return [(word, f"black on_{color}"), (f" {title} ", ""), (tail, tail_style)]
+
+
+def digest_question(session, width):
+    """Return up to two lines of the first open question of the session."""
+    questions = session_questions(session)
+    wrapped = textwrap.wrap(questions[0], width - 2, max_lines=DIGEST_QUESTION_LINES, placeholder="…") if questions else []
+    return [[("  " + part, "yellow")] for part in wrapped]
+
+
+def digest_summary(waiting, running, stuck):
+    counts = [(waiting, "needs you", "yellow bold"), (running, "run", "green"), (stuck, "stuck", "yellow bold")]
+    parts = [(f"{number} {text}", style) for number, text, style in counts if number]
+    if not parts:
+        return [("Nothing waits or runs", "dim")]
+    return [segment for index, part in enumerate(parts) for segment in ([(", ", "")] if index else []) + [part]]
+
+
+def digest_entries(open_sessions, quiet_of, now, width):
+    """Return the entry lines: the waiting sessions, the stuck agents, then the other open sessions."""
+    waiting = waiting_sessions(open_sessions)
+    lines, listed = [], {session["path"] for session in waiting}
+    for session in waiting:
+        waited = sessions.duration(now - session["header_time"])
+        lines += [digest_head(session, waited, "yellow bold", width)] + digest_question(session, width)
+    for session in open_sessions:
+        stuck = stuck_calls(session, quiet_of)
+        if stuck:
+            tail = f"▶! quiet {sessions.duration(max(quiet for _, quiet in stuck))}"
+            lines.append(digest_head(session, tail, "yellow bold", width))
+            lines += [[(f"  {call['agent']} {call['model']}, run {sessions.duration(now - call['start'])}", "dim")]
+                      for call, _ in stuck]
+            listed.add(session["path"])
+    for session in (session for session in open_sessions if session["path"] not in listed):
+        count = sum(is_running(call) for call in agent_calls(session["rows"]))
+        lines.append(digest_head(session, f"{count} agents" if count > 1 else "1 agent" if count else "", "green", width))
+    return lines
+
+
+def digest_lines(sessions_list, quiet_of, now, width=40):
+    """Return the lines of the digest: a summary line, then one entry for each waiting session and each stuck
+    agent, then the other open sessions and the newest done one. At most DIGEST_MAX_LINES lines."""
+    if not sessions_list:
+        return [[("No sessions", "dim")]]
+    open_sessions = [session for session in sessions_list if session["status"] not in sessions.CLOSED_STATUSES]
+    running = sum(is_running(call) for session in open_sessions for call in agent_calls(session["rows"]))
+    stuck = sum(len(stuck_calls(session, quiet_of)) for session in open_sessions)
+    body = digest_entries(open_sessions, quiet_of, now, width)
+    done = [session for session in sessions_list if session["status"] == "done"]
+    if done:
+        newest = max(done, key=lambda session: session["updated"])
+        body.append(digest_head(newest, sessions.clock(newest["updated"]), "dim", width))
+    lines = [digest_summary(len(waiting_sessions(open_sessions)), running, stuck)] + ([[]] + body if body else [])
+    if len(lines) > DIGEST_MAX_LINES:
+        lines = lines[:DIGEST_MAX_LINES - 1] + [[(f"+{len(lines) - DIGEST_MAX_LINES + 1} more lines", "dim")]]
+    return lines
+
+
+def digest_text(lines, color):
+    """Return the digest as text for a print. With color, the styles become ANSI codes."""
+    def paint(text, style):
+        codes = [ANSI_CODES[word] for word in style.split() if word in ANSI_CODES]
+        return f"\033[{';'.join(codes)}m{text}\033[0m" if color and codes and text else text
+    return "\n".join("".join(paint(text, style) for text, style in line).rstrip() for line in lines)
+
+
+def digest_report(color):
+    """Load the sessions and return the digest text. It needs no terminal and no curses."""
+    _, every, _ = sessions.load_sessions(True)
+    now = time.time()
+    quiet = quiet_times(TranscriptFinder(PROJECTS_ROOT), every, now)
+    lines = digest_lines(every, lambda session, call: quiet.get(session["path"], {}).get(call["id"]), now)
+    return digest_text(lines, color)

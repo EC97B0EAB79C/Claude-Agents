@@ -217,3 +217,55 @@ class QuietTest(unittest.TestCase):
         self.assertFalse(agent_tracking.is_stuck(None))
         self.assertFalse(agent_tracking.is_stuck(agent_tracking.QUIET_AFTER - 1))
         self.assertTrue(agent_tracking.is_stuck(agent_tracking.QUIET_AFTER))
+
+
+def digest_session(title, status="working", calls=(), needs="none", waited=0, updated=None):
+    """Return a session with one running call for each (agent, seconds ago, call id)."""
+    rows = [[stamp(seconds), "start", call_id, f"{agent} (sonnet:medium)", "task", ""] for agent, seconds, call_id in calls]
+    return {"title": title, "status": status, "rows": rows, "path": Path(f"/x/{title}.md"), "needs": needs,
+            "header_time": time.time() - waited, "updated": updated or time.time()}
+
+
+def digest_text_of(sessions_list, quiet=None, color=False):
+    lines = agent_tracking.digest_lines(sessions_list, lambda session, call: (quiet or {}).get(call["id"]), time.time())
+    return agent_tracking.digest_text(lines, color)
+
+
+class DigestTest(unittest.TestCase):
+    def test_digest_summary_line(self):
+        every = [digest_session("api-docs", "waiting for you", needs="Approve the plan?", waited=840),
+                 digest_session("tests", calls=[("tester", 1260, "#t1")]),
+                 digest_session("billing-fix", calls=[("worker", 300, "#b1"), ("worker", 200, "#b2"),
+                                                      ("worker", 100, "#b3")])]
+        text = digest_text_of(every, quiet={"#t1": 420})
+        self.assertEqual(text.splitlines()[0], "1 needs you, 4 run, 1 stuck")
+        self.assertIn("WAIT api-docs 14m\n  Approve the plan?", text)
+        self.assertIn("WORK tests ▶! quiet 7m\n  tester sonnet, run 21m", text)
+        self.assertIn("WORK billing-fix 3 agents", text)
+
+    def test_digest_max_lines(self):
+        every = [digest_session(f"s{number}", "waiting for you", needs="Which one? " * 20) for number in range(9)]
+        lines = agent_tracking.digest_lines(every, lambda session, call: None, time.time())
+        self.assertEqual(len(lines), agent_tracking.DIGEST_MAX_LINES)
+        self.assertTrue(lines[-1][0][0].endswith("more lines"))
+
+    def test_digest_fits_width(self):
+        every = [digest_session("a-very-long-session-title-for-a-phone", "waiting for you", waited=60,
+                                needs="Approve the plan? Option A: 3 chapters, B: one long page"),
+                 digest_session("notes", "done", updated=time.time())]
+        for line in digest_text_of(every).splitlines():
+            self.assertLessEqual(len(line), 40)
+
+    def test_digest_no_sessions(self):
+        self.assertEqual(digest_text_of([]), "No sessions")
+
+    def test_digest_newest_done_only(self):
+        old, new = digest_session("old", "done", updated=100), digest_session("new", "done", updated=200)
+        text = digest_text_of([old, new])
+        self.assertIn("DONE new", text)
+        self.assertNotIn("old", text)
+
+    def test_digest_print_has_no_escape_codes(self):
+        every = [digest_session("api-docs", "waiting for you", needs="Approve?", waited=60)]
+        self.assertNotIn("\033", digest_text_of(every))
+        self.assertIn("\033[", digest_text_of(every, color=True))

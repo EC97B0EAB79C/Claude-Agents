@@ -391,3 +391,26 @@ class StuckTest(unittest.TestCase):
         app = make_app()
         app.help = True
         self.assertIn("▶!", "\n".join(screen_text(app, 40)))
+
+
+class DigestViewTest(unittest.TestCase):
+    def test_d_opens_digest_and_goes_back(self):
+        app = make_app(make_session("api-docs", "waiting for you", needs="Approve?", waiting_since=60))
+        app.handle("d")
+        text = "\n".join(screen_text(app, 40))
+        self.assertIn("Digest", text)
+        self.assertIn("1 needs you", text)
+        self.assertIn("same text: sessions.py digest", text)
+        app.handle("d")
+        self.assertEqual(app.view, "list")
+
+    def test_digest_enter_goes_to_waiting_session(self):
+        app = make_app(SESSIONS[0], make_session("api-docs", "waiting for you", needs="Approve?"))
+        app.handle("d")
+        app.handle("\n")
+        self.assertEqual((app.view, app.sessions[app.selected]["title"]), ("list", "api-docs"))
+
+    def test_help_lists_digest_key(self):
+        app = make_app()
+        app.help = True
+        self.assertIn("Digest", "\n".join(screen_text(app, 60)))

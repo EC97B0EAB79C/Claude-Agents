@@ -14,6 +14,7 @@ Usage:
   sessions.py [--all]            show the open sessions; --all also shows the done sessions
   sessions.py --watch [SECONDS]  show the sessions again every 2 seconds, or every SECONDS
   sessions.py tui                show the sessions full screen, like htop (sessions_tui.py)
+  sessions.py digest             print a 40-column summary: the counts, the sessions that wait, the stuck agents
   sessions.py check              show the folders and the hook settings, to find a missing session
   sessions.py path [--branch B]  print the session file of this folder and branch
   sessions.py hook               handle a hook event; Claude Code sends the event on stdin
@@ -849,6 +850,9 @@ def main(args):
         path = session_path(Path.cwd(), branch or git_branch(Path.cwd()))
         path.parent.mkdir(parents=True, exist_ok=True)
         print(path)
+    elif args[:1] == ["digest"]:
+        import agent_tracking  # Not at the top: it imports this module.
+        print(agent_tracking.digest_report(sys.stdout.isatty()))
     elif args[:1] == ["check"]:
         check()
     elif args[:1] == ["tui"]:
