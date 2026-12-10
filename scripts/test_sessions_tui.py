@@ -151,6 +151,51 @@ class InboxViewTest(unittest.TestCase):
         app.handle("n")
         self.assertEqual(app.view, "list")
 
+    def asking_session(self):
+        """Return a waiting session whose log has a prompt, two open asks, and one closed ask."""
+        session = make_session("api-docs", status="waiting for you", needs="Notice: worker asks: Use v2?",
+                               waiting_since=300)
+        session["rows"] += [[stamp(400), "prompt", "-", "you", "Write the docs", ""],
+                            [stamp(350), "ask", "-", "tester", "allow Bash? rm -rf build", ""],
+                            [stamp(340), "answered", "-", "tester", "-", ""],
+                            [stamp(320), "ask", "#abc123", "main", "Which chapter first?", ""],
+                            [stamp(300), "ask", "-", "worker", "Use v2?", ""]]
+        return session
+
+    def test_inbox_shows_all_pending_questions(self):
+        session = self.asking_session()
+        self.assertEqual(sessions_tui.session_questions(session),
+                         ["main asks: Which chapter first?", "worker asks: Use v2?"])
+        app = make_app(session)
+        app.handle("n")
+        text = "\n".join(screen_text(app, 120))
+        self.assertEqual(text.count("Needs you"), 1)
+        self.assertIn("main asks: Which chapter first?", text)
+        self.assertNotIn("rm -rf", text)
+        self.assertNotIn("Notice:", text)
+
+    def test_inbox_shows_stop_question_beside_asks(self):
+        session = self.asking_session()
+        session["needs"] = "Question: Ready to merge?"
+        self.assertEqual(sessions_tui.session_questions(session)[-1], "Question: Ready to merge?")
+
+    def test_inbox_old_log_uses_header(self):
+        session = make_session("old", status="waiting for you", needs="Notice: main asks: allow Bash? ls")
+        session["rows"] += [[stamp(60), "prompt", "-", "you", "List files", ""],
+                            [stamp(50), "end", "#old123", "-", "failed"]]  # An old row with 5 fields.
+        self.assertEqual(sessions_tui.session_questions(session), ["Notice: main asks: allow Bash? ls"])
+        app = make_app(session)
+        app.handle("n")
+        self.assertIn("Notice: main asks: allow Bash? ls", "\n".join(screen_text(app, 120)))
+
+    def test_ask_rows_in_timeline_and_log(self):
+        rows = self.asking_session()["rows"]
+        timeline = "\n".join("".join(text for text, _ in line[0]) for line in sessions_tui.timeline_lines(rows))
+        self.assertNotIn("Which chapter", timeline)
+        log = ["".join(text for text, _ in line[0]) for line in sessions_tui.log_lines(rows)]
+        self.assertRegex(log[0], r"ask\s+worker  Use v2\?")
+        self.assertRegex(log[2], r"answered tester")
+
     def test_help_lists_new_keys_and_any_key_closes(self):
         app = make_app(*SESSIONS)
         app.handle("?")

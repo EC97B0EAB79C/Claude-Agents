@@ -28,7 +28,8 @@ DIM_STATUSES = ("exited",)  # The badge of a closed session is dim, so that it d
 MODEL_COLORS = {"haiku": "cyan", "sonnet": "blue", "opus": "magenta", "fable": "green"}
 SORT_NOTE_WIDTH = 14  # Room that the key bar keeps for "sort: updated".
 MAX_MODELS = 3  # The Models meter adds the agent time of the other models as "other".
-EVENT_COLORS = {"prompt": "yellow", "start": "green", "resume": "cyan", "end": "white"}
+EVENT_COLORS = {"prompt": "yellow", "start": "green", "resume": "cyan", "end": "white", "ask": "yellow",
+                "answered": "dim"}
 FILTERS = [None, "waiting for you", "blocked", "working", "stale", "done", "exited"]
 COLORS = {"black": curses.COLOR_BLACK, "red": curses.COLOR_RED, "green": curses.COLOR_GREEN,
           "yellow": curses.COLOR_YELLOW, "blue": curses.COLOR_BLUE, "magenta": curses.COLOR_MAGENTA,
@@ -405,7 +406,7 @@ def timeline_lines(rows):
 
 def log_lines(rows):
     """Return the log rows, newest first."""
-    return [([(row[0][5:] + "  ", "dim"), (f"{row[1]:<7}", EVENT_COLORS.get(row[1], "")),
+    return [([(row[0][5:] + "  ", "dim"), (f"{row[1]:<9}", EVENT_COLORS.get(row[1], "")),
               ("  ".join(part for part in row[2:] if part.strip("- ")), "")], "") for row in reversed(rows)]
 
 
@@ -480,8 +481,12 @@ def agents_view(app, width):
 
 
 def session_questions(session):
-    """Return the open questions of the session. v1 knows only the Needs you text."""
-    return [needs_you(session)] if needs_you(session) else []
+    """Return the open questions of the session: the pending ask rows, and the Needs you text if it is
+    not the copy of one of them. A log from before ask rows gives only the Needs you text."""
+    asked = [f"{who} asks: {text}" for _, who, text in sessions.pending_questions(session["rows"])]
+    needs = needs_you(session)
+    copies = {sessions.NOTICE + text for text in asked}
+    return asked + ([needs] if needs and needs not in copies else [])
 
 
 def waiting_sessions(sessions_list):
@@ -509,10 +514,11 @@ def inbox_entry(session, selected, width):
               SELECTED if selected else "")]
     if session["goal"]:
         lines.append(([(pad + ("" if narrow else "Goal "), "dim"), (cut(session["goal"], wrap_width), "dim")], ""))
-    for question in session_questions(session):
-        if not narrow:
-            lines.append(([(pad, ""), ("Needs you", "yellow bold")], ""))
-        text_pad = pad if narrow else pad + "  "
+    questions = session_questions(session)
+    if questions and not narrow:
+        lines.append(([(pad, ""), ("Needs you", "yellow bold")], ""))
+    text_pad = pad if narrow else pad + "  "
+    for question in questions:
         lines += [([(text_pad + part, "yellow")], "") for part in textwrap.wrap(question, wrap_width)]
     ended = ended_calls_text(session)
     if ended and not narrow:

@@ -107,7 +107,10 @@ def git_branch(project):
 # in the background: the agent field has the agent id), end, and skill (a skill load: the call
 # id of an agent call for a skill that its agent file preloads). In a subagent, more is
 # "from <agent type> @<agent id>". The end row and the launch row of an agent call have one more
-# field: the model that ran the call.
+# field: the model that ran the call. An ask row holds a question to the user: the call id (or -),
+# who asks (main or the agent type), and the same 100 characters that Needs you holds. An answered
+# row (call id -, agent who or *, text -) closes the open asks of who, or all of them for *.
+# Logs from before ask rows have none: the viewers then use the Needs you line.
 
 
 def read_log(path):
@@ -457,7 +460,12 @@ def write_header(path, changes):
 
 
 def log_rows(event, rows, project):
-    """Return the log rows of one hook event: none, one, or an end row for each open call."""
+    """Return the log rows of one hook event: none, one, or an end row for each open call, and the
+    ask or answered row of a question."""
+    return call_rows(event, rows, project) + question_rows(event, rows)
+
+
+def call_rows(event, rows, project):
     if event.get("hook_event_name") == "SessionEnd":
         return [["end", row[2], call_agent(rows, row[2]), "stopped", "the session ended"] for row in open_calls(rows)]
     row = call_row(event, rows, project)
@@ -465,6 +473,35 @@ def log_rows(event, rows, project):
         agent = (event.get("tool_input") or {}).get("subagent_type", "general-purpose")
         return [row] + [["skill", row[1], skill, "preloaded", ""] for skill in preloaded_skills(project, agent)]
     return [row] if row else []
+
+
+def question_rows(event, rows):
+    """Return the ask row of a question, or the answered row that closes open asks, like the Needs you
+    line of update_status: a tool event of the agent that asked, Stop, and SessionEnd close them."""
+    name, who = event.get("hook_event_name"), event.get("agent_type") or "main"
+    asked = question(event)
+    if asked:
+        call_id = "#" + event["tool_use_id"][-6:] if event.get("tool_use_id") else "-"
+        return [["ask", call_id, who, asked, ""]]
+    open_by = {row_who for _, row_who, _ in pending_questions(rows)}
+    if name in ("PostToolUse", "PostToolUseFailure") and who in open_by:
+        return [["answered", "-", who, "-", ""]]
+    if name in ("Stop", "SessionEnd") and open_by:
+        return [["answered", "-", "*", "-", ""]]
+    return []
+
+
+def pending_questions(rows):
+    """Return (time, who, text) of the ask rows after the last prompt that no later answered row of
+    the same who, or of *, closes. The prompt answers all questions."""
+    last_prompt = max((i for i, row in enumerate(rows) if row[1] == "prompt"), default=-1)
+    pending = []
+    for row in rows[last_prompt + 1:]:
+        if row[1] == "ask":
+            pending.append((row_time(row), row[3], row[4]))
+        elif row[1] == "answered":
+            pending = [item for item in pending if row[3] not in ("*", item[1])]
+    return pending
 
 
 def call_row(event, rows, project):

@@ -44,10 +44,10 @@ CASES = [
      "status": "working", "needs": "none", "log": ["start"]},
     {"name": "permission_waits",
      "event": {"hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": {"command": "npm test"}},
-     "status": "waiting for you", "needs": "main asks: allow Bash? npm test", "log": []},
+     "status": "waiting for you", "needs": "main asks: allow Bash? npm test", "log": ["ask"]},
     {"name": "tool_after_question_works",
      "event": {"hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_response": {}},
-     "status": "working", "needs": "none", "log": []},
+     "status": "working", "needs": "none", "log": ["answered"]},
     {"name": "agent_end_row",
      "event": {"hook_event_name": "PostToolUse", "tool_name": "Agent", "tool_use_id": "toolu_aaaaaa1",
                "tool_response": {"status": "completed", "totalDurationMs": 5000, "content": "All done here"}},
@@ -58,7 +58,7 @@ CASES = [
      "status": "working", "needs": "none", "log": ["end"]},
     {"name": "notification_waits",
      "event": {"hook_event_name": "Notification", "message": "Claude needs your input"},
-     "status": "waiting for you", "needs": "main asks: Claude needs your input", "log": []},
+     "status": "waiting for you", "needs": "main asks: Claude needs your input", "log": ["ask"]},
     {"name": "stop_plain_done", "before": PROMPT,
      "event": {"hook_event_name": "Stop", "last_assistant_message": "All finished."},
      "status": "done", "needs": "none", "log": []},
@@ -486,6 +486,59 @@ def check_atomic_write(root, failures):
     expect("tmp_file_not_matched_by_globs", sorted(set(found)), sorted(path.name for path in folder.glob("*.md")), failures)
 
 
+def pending_whos(log_file):
+    return [who for _, who, _ in sessions.pending_questions(sessions.read_log(log_file))]
+
+
+def check_ask_rows(root, failures):
+    """Two agents ask: both are pending. A tool event of one closes only its ask. Stop closes all, and
+    a prompt answers the asks with no answered row. No answered row is written without an open ask."""
+    env = make_env(root / "ask")
+    log_file = (Path(env["SESSIONS_DIR"]) / "project--session.md").with_suffix(".log")
+    permission = {"hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": {"command": "npm test"}}
+    tool_done = {"hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_response": {}}
+    send(env, PROMPT)
+    send(env, {**permission, "agent_type": "worker", "agent_id": "a1"})
+    send(env, {**permission, "agent_type": "tester", "agent_id": "a2"})
+    seen = [pending_whos(log_file)]
+    send(env, {**tool_done, "agent_type": "worker", "agent_id": "a1"})
+    send(env, {**tool_done, "agent_type": "worker", "agent_id": "a1"})  # No open ask of worker: no row.
+    seen.append(pending_whos(log_file))
+    send(env, {"hook_event_name": "Stop", "last_assistant_message": "Done."})
+    seen.append(pending_whos(log_file))
+    send(env, PROMPT)
+    send(env, {"hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion", "tool_use_id": "toolu_q12345",
+               "tool_input": {"questions": [{"question": "Which | one?"}]}})
+    seen.append(sessions.pending_questions(sessions.read_log(log_file))[0][1:])
+    send(env, PROMPT)
+    seen.append(pending_whos(log_file))
+    rows = [line.split(" | ")[1:] for line in log_file.read_text().splitlines()]
+    asks = [row for row in rows if row[0] == "ask"]
+    wanted = [["worker", "tester"], ["tester"], [], ("main", "Which / one?"), []]
+    expect("ask_rows_pending", seen, wanted, failures)
+    expect("ask_row_fields", (asks[0], asks[-1][:2], [r for r in rows if r[0] == "answered"]),
+           (["ask", "-", "worker", "allow Bash? npm test", ""], ["ask", "#q12345"],
+            [["answered", "-", "worker", "-", ""], ["answered", "-", "*", "-", ""]]), failures)
+
+
+def check_old_log_without_ask(root, failures):
+    """A log from before ask rows still loads, has no pending question, and a hook adds to it."""
+    env = make_env(root / "oldlog")
+    session_file = Path(env["SESSIONS_DIR"]) / "project--session.md"
+    session_file.parent.mkdir(parents=True)
+    session_file.write_text(f"# project / session\nStatus: waiting for you\nSession: {SESSION_ID}\n"
+                            "Needs you: Notice: main asks: allow Bash? ls\n")
+    session_file.with_suffix(".log").write_text(
+        "2026-12-01 10:00:00 | prompt | - | you | Fix it | \n"
+        "2026-12-01 10:01:00 | start | #aaaaaa | worker (sonnet:medium) | do it | \n"
+        "2026-12-01 10:02:00 | end | #aaaaaa | - | failed\n")
+    session = sessions.read_session(session_file)
+    send(env, {"hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_response": {}})
+    actual = (len(session["rows"]), sessions.pending_questions(session["rows"]), session["needs"],
+              log_kinds(session_file.with_suffix(".log"))[3:])
+    expect("old_log_without_ask", actual, (3, [], "Notice: main asks: allow Bash? ls", []), failures)
+
+
 def check_cases(root, failures):
     env = make_env(root / "cases")
     session_file = Path(env["SESSIONS_DIR"]) / "project--session.md"
@@ -509,7 +562,8 @@ def main() -> int:
     failures, finished = [], False
     checks = [check_cases, check_parallel_hooks, check_stop_probe, check_git_fault_once, check_stale,
               check_waiting_for_agents, check_done_with_open_call, check_status_tables,
-              check_sort_orders, check_heartbeat, check_branch_change, check_lock_busy, check_lock_fallbacks, check_atomic_write]
+              check_sort_orders, check_heartbeat, check_ask_rows, check_old_log_without_ask, check_branch_change,
+              check_lock_busy, check_lock_fallbacks, check_atomic_write]
     try:
         for check in checks:
             guarded(check, root, failures)
