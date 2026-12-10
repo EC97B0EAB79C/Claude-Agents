@@ -128,6 +128,7 @@ The meters at the top show the sessions by status, the agent calls of today, and
 | Tab | Go between the Summary and Log tabs. |
 | / | Search the title and the goal. Enter keeps the search. Esc clears it. |
 | f | Show only one status. Press again for the next status. |
+| s | Change the order of the list: status (the most urgent first, the default), updated (newest first), name (project and branch, A to Z), age (the longest without a hook event first). The key bar shows the order, for example `sort: updated`. The order stays when you search, filter, or refresh, and the selected session stays selected. In the detail view, s does nothing. |
 | a | Show or hide the done and exited sessions. |
 | Esc, q | Go back. In the list, Esc clears the search and the filter, and q stops the script. |
 

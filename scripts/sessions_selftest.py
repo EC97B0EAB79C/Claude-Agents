@@ -358,6 +358,42 @@ def check_status_tables(root, failures):
     expect("done_and_exit_look_different", actual, (True, True, 1), failures)
 
 
+def check_sort_orders(root, failures):
+    """Each order of the list, and the TUI key: the order and the selection stay after a re-sort."""
+    try:
+        import sessions_tui
+    except ImportError:  # Python on Windows has no curses module.
+        print("skip sort_orders: no curses module")
+        return
+    folder = root / "sort"
+    folder.mkdir()
+    now = time.time()
+    # name, status, seconds since the last event: the three orders differ.
+    for name, status, age in (("a--x", "done", 10), ("b--y", "waiting for you", 300), ("c--z", "working", 100)):
+        file = folder / f"{name}.md"
+        file.write_text(f"# {name.replace('--', ' / ')}\nStatus: {status}\nGoal: g\nNeeds you: none\n")
+        age_files([file], age)
+    with mock.patch.object(sessions, "display_folders", return_value=[folder]):
+        orders = {order: [s["path"].stem[0] for s in sessions.load_sessions(True, order)[2]]
+                  for order in sessions.SORT_ORDERS}
+        wanted = {"status": ["b", "c", "a"], "updated": ["a", "c", "b"], "name": ["a", "b", "c"], "age": ["b", "c", "a"]}
+        expect("sort_orders", orders, wanted, failures)
+        app = sessions_tui.App()
+        app.show_done = True
+        app.reload()
+        app.selected = [s["path"].stem[0] for s in app.sessions].index("c")
+        app.handle("s")
+        app.reload()
+        picked = (app.sort_order, app.sessions[app.selected]["path"].stem[0])
+        app.handle("f")  # A filter change keeps the order.
+        app.view = "detail"
+        app.handle("s")
+        expect("tui_sort_key", (picked, app.sort_order), (("updated", "c"), "updated"), failures)
+        app.view, app.status_filter, app.show_done = "list", None, False
+        bar = "".join(text for text, _ in sessions_tui.key_bar(app, sessions_tui.LIST_KEYS, 40)[0][0])
+        expect("key_bar_fits_40_columns", (len(bar) <= 40, "s" in bar.split()), (True, True), failures)
+
+
 def check_heartbeat(root, failures):
     """A hook event with no log row moves the mtime of the log, and not the mtime of the session file."""
     env = make_env(root / "heartbeat")
@@ -473,7 +509,7 @@ def main() -> int:
     failures, finished = [], False
     checks = [check_cases, check_parallel_hooks, check_stop_probe, check_git_fault_once, check_stale,
               check_waiting_for_agents, check_done_with_open_call, check_status_tables,
-              check_heartbeat, check_branch_change, check_lock_busy, check_lock_fallbacks, check_atomic_write]
+              check_sort_orders, check_heartbeat, check_branch_change, check_lock_busy, check_lock_fallbacks, check_atomic_write]
     try:
         for check in checks:
             guarded(check, root, failures)

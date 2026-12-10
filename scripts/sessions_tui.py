@@ -25,6 +25,7 @@ STATUS_LOOK = {"waiting for you": ("WAIT", "yellow"), "blocked": ("BLOCK", "red"
                "done": ("✓DONE", "cyan"), "exited": ("✕EXIT", "white")}
 DIM_STATUSES = ("exited",)  # The badge of a closed session is dim, so that it does not look like a finished task.
 MODEL_COLORS = {"haiku": "cyan", "sonnet": "blue", "opus": "magenta", "fable": "green"}
+SORT_NOTE_WIDTH = 14  # Room that the key bar keeps for "sort: updated".
 MAX_MODELS = 3  # The Models meter adds the agent time of the other models as "other".
 EVENT_COLORS = {"prompt": "yellow", "start": "green", "resume": "cyan", "end": "white"}
 FILTERS = [None, "waiting for you", "blocked", "working", "stale", "done", "exited"]
@@ -32,8 +33,9 @@ COLORS = {"black": curses.COLOR_BLACK, "red": curses.COLOR_RED, "green": curses.
           "yellow": curses.COLOR_YELLOW, "blue": curses.COLOR_BLUE, "magenta": curses.COLOR_MAGENTA,
           "cyan": curses.COLOR_CYAN, "white": curses.COLOR_WHITE}
 SELECTED, COLUMN_HEADER, KEY = "black on_cyan", "black on_green", "black on_cyan"
-LIST_KEYS = [("Enter", "Detail"), ("t", "All/running agents"), ("/", "Search"), ("f", "Filter"), ("a", "Done/exited"),
-             ("q", "Quit")]
+LIST_KEYS = [("Enter", "Detail"), ("t", "All/running agents"), ("/", "Search"), ("f", "Filter"), ("s", "Sort"),
+             ("a", "Done/exited"), ("q", "Quit")]
+SHORT_LABELS = {"All/running agents": "Agents", "Done/exited": "Done", "Summary/Log": "Log"}  # For a narrow terminal.
 DETAIL_KEYS = [("Tab", "Summary/Log"), ("↑↓", "Scroll"), ("q", "Back")]
 STEPS = {curses.KEY_DOWN: 1, "j": 1, curses.KEY_UP: -1, "k": -1, curses.KEY_NPAGE: 10, curses.KEY_PPAGE: -10}
 
@@ -307,11 +309,20 @@ def model_times(calls):
     return ranked[:MAX_MODELS] + [("other", sum(seconds for _, seconds in ranked[MAX_MODELS:]))]
 
 
-def key_bar(app, keys):
+def key_labels(keys, width):
+    """Return the (key, label) pairs that fit in the width: the full labels, else short labels, else only the keys."""
+    for labels in (keys, [(key, SHORT_LABELS.get(label, label)) for key, label in keys], [(key, "") for key, _ in keys]):
+        if sum(len(key) + len(label) + 3 for key, label in labels) <= width - SORT_NOTE_WIDTH:
+            return labels
+    return [(key, "") for key, _ in keys]
+
+
+def key_bar(app, keys, width):
     if app.typing:
         return [([("Search: ", "cyan bold"), (app.query + "▏", "")], "")]
-    segments = [part for key, label in keys for part in ((key, KEY), (f" {label}  ", ""))]
-    shown = [app.status_filter, app.query and f'"{app.query}"', "with done/exited" if app.show_done else "",
+    segments = [part for key, label in key_labels(keys, width)
+                for part in ((key, KEY), (f" {label}  " if label else "  ", ""))]
+    shown = [f"sort: {app.sort_order}", app.status_filter, app.query and f'"{app.query}"', "with done/exited" if app.show_done else "",
              "running agents only" if app.running_only else ""]
     return [(segments + [(", ".join(filter(None, shown)), "yellow")], "")]
 
@@ -333,7 +344,7 @@ def wide_list(app, width, height):
     body, focus = list_body(app, row)
     panel = panel_lines(app.sessions[app.selected], width) if app.sessions and height >= PANEL_MIN_HEIGHT else []
     top = header_lines(app, width) + [BLANK, ([(head, "")], COLUMN_HEADER)]
-    return top, body, focus, panel + key_bar(app, LIST_KEYS)
+    return top, body, focus, panel + key_bar(app, LIST_KEYS, width)
 
 
 def narrow_list(app, width):
@@ -343,7 +354,7 @@ def narrow_list(app, width):
                 ([("   " + sessions.label(session), "")], row_style),
                 ([("   ", ""), now_segment(session, width - 4)], row_style)]
     body, focus = list_body(app, card)
-    return header_lines(app, width) + [BLANK], body, focus, key_bar(app, LIST_KEYS)
+    return header_lines(app, width) + [BLANK], body, focus, key_bar(app, LIST_KEYS, width)
 
 
 def list_body(app, session_lines):
@@ -394,7 +405,7 @@ def detail_view(app, width):
              (f"  updated {sessions.clock(session['updated'])}", "dim")], ""),
            ([tabs[0], (" ", ""), tabs[1]], ""), BLANK]
     body = summary_lines(session, width) if app.tab == "summary" else log_lines(session["rows"])
-    return top, body, None, key_bar(app, DETAIL_KEYS)
+    return top, body, None, key_bar(app, DETAIL_KEYS, width)
 
 
 def summary_lines(session, width):
@@ -464,11 +475,16 @@ class App:
         self.running_only = False
         self.show_done, self.query, self.typing, self.status_filter = False, "", False, None
         self.every, self.sessions = [], []
+        self.sort_index = 0  # In sessions.SORT_ORDERS. It stays when the filter or the search changes.
+
+    @property
+    def sort_order(self):
+        return sessions.SORT_ORDERS[self.sort_index]
 
     def reload(self):
         """Read the session files again. Keep the same session selected."""
         path = self.sessions[self.selected]["path"] if self.sessions else None
-        _, self.every, shown = sessions.load_sessions(self.show_done)
+        _, self.every, shown = sessions.load_sessions(self.show_done, self.sort_order)
         self.sessions = [session for session in shown if self.matches(session)]
         paths = [session["path"] for session in self.sessions]
         self.selected = paths.index(path) if path in paths else min(self.selected, max(len(paths) - 1, 0))
@@ -491,7 +507,7 @@ class App:
             self.move(STEPS[key])
         elif key in ("\n", "\r", curses.KEY_ENTER) and self.sessions and self.view != "detail":
             self.show("detail")
-        elif self.view == "detail" and key in ("t", "/", "f", "a"):
+        elif self.view == "detail" and key in ("t", "/", "f", "a", "s"):
             pass  # A reload would change the list under the detail.
         elif key == "t":
             self.running_only = not self.running_only
@@ -501,6 +517,8 @@ class App:
             self.typing = True
         elif key == "f":
             self.status_filter = FILTERS[(FILTERS.index(self.status_filter) + 1) % len(FILTERS)]
+        elif key == "s":
+            self.sort_index = (self.sort_index + 1) % len(sessions.SORT_ORDERS)
         elif key == "a":
             self.show_done = not self.show_done
         return True

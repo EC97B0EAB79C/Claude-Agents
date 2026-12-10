@@ -40,6 +40,7 @@ STATUS_MARKS = {"done": "✓ ", "exited": "✕ "}  # Without color, a finished t
 STALE_AFTER = 30 * 60  # A working session with no hook event for this long may be closed. Only the display shows it.
 OPEN_LIMIT = 2 * 3600  # A call with no end after this long is not shown as running.
 MAX_DONE = 5  # The view lists at most this many finished calls of the last turn.
+SORT_ORDERS = ["status", "updated", "name", "age"]
 CLOSED_STATUSES = ("done", "exited")  # Hidden in the view, unless --all.
 TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
 NOTICE = "Notice: "  # Marks a Needs you line that the hook wrote for a question.
@@ -595,8 +596,18 @@ def display_folders():
     return list(unique.values())
 
 
-def load_sessions(include_done):
-    """Return the folders, all sessions, and the sessions to show, the most urgent first."""
+def sort_sessions(shown, order, now):
+    """Return the sessions in this order: status (the most urgent first), updated (newest first),
+    name (project / branch, A to Z), or age (the longest idle first, the age that the stale rule uses)."""
+    keys = {"status": lambda s: (rank(s["status"]), -s["updated"]),
+            "updated": lambda s: -s["updated"],
+            "name": lambda s: (s["title"].lower(), -s["updated"]),
+            "age": lambda s: -(now - s["updated"])}
+    return sorted(shown, key=keys[order])
+
+
+def load_sessions(include_done, order="status"):
+    """Return the folders, all sessions, and the sessions to show, in this order."""
     folders, every = display_folders(), []
     for path in (path for folder in folders for path in sorted(folder.glob("*.md"))):
         try:
@@ -604,8 +615,7 @@ def load_sessions(include_done):
         except FileNotFoundError:
             continue  # A hook moved the file after the glob.
     shown = [s for s in every if include_done or s["status"] not in CLOSED_STATUSES]
-    shown.sort(key=lambda s: (rank(s["status"]), -s["updated"]))
-    return folders, every, shown
+    return folders, every, sort_sessions(shown, order, time.time())
 
 
 def render(include_done):
