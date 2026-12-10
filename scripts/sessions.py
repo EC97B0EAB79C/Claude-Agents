@@ -17,6 +17,7 @@ Usage:
   sessions.py check              show the folders and the hook settings, to find a missing session
   sessions.py path [--branch B]  print the session file of this folder and branch
   sessions.py hook               handle a hook event; Claude Code sends the event on stdin
+  sessions.py selftest           run all hook events against a temporary folder and check the result
 """
 
 import json
@@ -63,6 +64,7 @@ def known_folders():
 def register(folder):
     folder = str(folder.resolve())
     if folder not in known_folders():
+        REGISTRY.parent.mkdir(parents=True, exist_ok=True)
         with REGISTRY.open("a") as file:
             file.write(folder + "\n")
 
@@ -588,6 +590,9 @@ def paint(text, status):
 def main(args):
     if args[:1] == ["hook"]:
         run_hook(sys.stdin)
+    elif args[:1] == ["selftest"]:
+        import sessions_selftest
+        sys.exit(sessions_selftest.main())
     elif args[:1] == ["path"]:
         branch = args[2] if args[1:2] == ["--branch"] else ""
         path = session_path(Path.cwd(), branch or git_branch(Path.cwd()))
