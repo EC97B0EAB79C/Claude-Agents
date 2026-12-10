@@ -24,6 +24,8 @@ import sessions
 
 SESSIONS_SCRIPT = Path(__file__).with_name("sessions.py")
 PARALLEL_HOOKS = 20
+RACE_ROUNDS = 3
+BOOT_WAIT = 0.6  # Seconds for 20 Python processes to start.
 SESSION_ID = "selftest-session"
 AGENT_CALL = {"hook_event_name": "PreToolUse", "tool_name": "Agent", "tool_use_id": "toolu_aaaaaa1",
               "tool_input": {"subagent_type": "worker", "description": "do the task"}}
@@ -163,27 +165,47 @@ def hook_log_rows(env, kind):
     return [line for line in lines if f" | {kind} | " in line]
 
 
-def check_parallel_hooks(root, failures):
-    """Start many agent calls at once on one session. A lost update shows as a missing log row, or
-    as a header with a double or a cut line."""
-    env = make_env(root / "parallel")
+def run_parallel(env, events):
+    """Run all events as hooks at the same time and return their exit codes."""
+    processes = [launch(env) for _ in events]
+    time.sleep(BOOT_WAIT)  # Let each Python start, so that all hooks read their event together.
+    for process, event in zip(processes, events):
+        feed(process, env, event)
+    return {process.wait() for process in processes}
+
+
+def race_round(root, locked):
+    """Start many agent calls at once, then end the session with many hooks at once. Each SessionEnd
+    reads the log, then adds an end row for each open call: without the lock, two hooks see the same
+    open calls and add the row twice. Return what the files show."""
+    env = make_env(root)
+    if not locked:  # A folder in place of the lock file: the hook cannot open it and runs unlocked.
+        (Path(env["HOME"]) / ".claude" / "sessions-hook.lock").mkdir(parents=True)
     session_file = Path(env["SESSIONS_DIR"]) / "project--session.md"
     send(env, PROMPT)
     calls = [{**AGENT_CALL, "tool_use_id": f"toolu_p{number:05d}"} for number in range(PARALLEL_HOOKS)]
-    processes = [launch(env) for _ in calls]
-    time.sleep(1)  # Let each Python start, so that all hooks read their event and run at the same time.
-    for process, call in zip(processes, calls):
-        feed(process, env, call)
-    exits = [process.wait() for process in processes]
+    exits = run_parallel(env, calls)
+    exits |= run_parallel(env, [{"hook_event_name": "SessionEnd"}] * PARALLEL_HOOKS)
     header = session_file.read_text().splitlines()
-    starts = [row for row in session_file.with_suffix(".log").read_text().splitlines() if " | start | " in row]
-    actual = {"exits": set(exits), "start_rows": len(starts), "ids": len({row.split(" | ")[2] for row in starts}),
-              "status_lines": sum(line.startswith("Status:") for line in header), "title": header[0][:2],
-              "errors": len(hook_log_rows(env, "error")), "lock_rows": len(hook_log_rows(env, "lock"))}
-    wanted = {"exits": {0}, "start_rows": PARALLEL_HOOKS, "ids": PARALLEL_HOOKS, "status_lines": 1,
-              "title": "# ", "errors": 0, "lock_rows": 0}
-    expect("parallel_hooks_keep_rows", actual, wanted, failures)
-    print(f"  {PARALLEL_HOOKS} hooks: {len(starts)} start rows, {actual['status_lines']} Status line")
+    rows = session_file.with_suffix(".log").read_text().splitlines()
+    return {"exits": exits, "start_rows": sum(" | start | " in row for row in rows),
+            "end_rows": sum(" | end | " in row for row in rows),
+            "status_lines": sum(line.startswith("Status:") for line in header), "title": header[0][:2],
+            "status": header_value(session_file, "Status"), "errors": len(hook_log_rows(env, "error")),
+            "lock_rows": len(hook_log_rows(env, "lock"))}
+
+
+def check_parallel_hooks(root, failures):
+    """With the lock, each round must have all rows and a valid header. Without it, the rounds should
+    lose or double a row at least once; this is only shown, because a fast machine can win each race."""
+    wanted = {"exits": {0}, "start_rows": PARALLEL_HOOKS, "end_rows": PARALLEL_HOOKS, "status_lines": 1,
+              "title": "# ", "status": "exited", "errors": 0, "lock_rows": 0}
+    locked = [race_round(root / f"locked{number}", True) for number in range(RACE_ROUNDS)]
+    expect("parallel_hooks_keep_rows", [r for r in locked if r != wanted], [], failures)
+    unlocked = [race_round(root / f"unlocked{number}", False) for number in range(RACE_ROUNDS)]
+    broken = sum({**r, "lock_rows": 0} != wanted for r in unlocked)
+    print(f"  {PARALLEL_HOOKS} hooks, {RACE_ROUNDS} rounds: with the lock {RACE_ROUNDS - len([r for r in locked if r != wanted])} ok; "
+          f"without the lock {broken} rounds lost or doubled a row")
 
 
 def check_lock_busy(root, failures):
