@@ -80,9 +80,9 @@ Each Claude Code session in a project with these files gets a session file, also
 | Hook event | What the hook does |
 |---|---|
 | UserPromptSubmit | Makes the session file at the first prompt, with the prompt as the Goal. Sets Status to working. Logs the prompt. Writes the session name from the end of the transcript. |
-| Stop | Sets Status to waiting for you when Claude finishes its turn. Writes the session name. |
+| Stop | When Claude finishes its turn, sets Status to done. If the last reply ends with a question mark, or has no text, it sets Status to waiting for you, and a question goes in Needs you as `Question: ...`. An auditor session always waits for you. Writes the session name. |
 | PermissionRequest, Notification, PreToolUse (AskUserQuestion) | Sets Status to waiting for you, and writes the question in Needs you, for example `Notice: worker asks: allow Bash? npm test`. |
-| SessionEnd | Sets Status to done. For an auditor session with open work, it asks you to continue in a new session. Logs an end for each open agent call. |
+| SessionEnd | Sets Status to exited. For an auditor session with open work, it asks you to continue in a new session. Logs an end for each open agent call. |
 | PreToolUse, PostToolUse, PostToolUseFailure (Agent, SendMessage) | Logs the start and the end of each agent call in `<project>--<branch>.log`. For a background call or a resume, PostToolUse logs the agent id. |
 | PreToolUse (Skill) | Logs each skill load. For each agent call, the hook also logs the skills that the agent file preloads. |
 | PostToolUse, PostToolUseFailure (all tools) | After you answer a question, sets Status back to working when the agent that asked uses a tool again. The hook takes approximately 35 ms for each tool call. |
@@ -92,7 +92,7 @@ Each Claude Code session in a project with these files gets a session file, also
 - `settings.json` also has permission rules for all sessions: Claude Code asks you before each `git push`, and it blocks force-push and a push to `main` or `master`.
 - Claude Code reads the hooks only when a session starts. After you change `settings.json`, start a new session.
 - If the auditor makes a new branch after the first prompt, the hook moves the session file and its log to the new branch.
-- Run `python3 .claude/scripts/sessions.py` to see all open sessions. Add `--all` to also see the done sessions. The hooks write each folder that they use to `~/.claude/agent-sessions-folders.txt`, so the script finds the sessions from any directory.
+- Run `python3 .claude/scripts/sessions.py` to see all open sessions. Each session lists the agent calls that ended since your last prompt under Done, at most 5. A call that the session end stopped shows as exited. Add `--all` to also see the done and exited sessions. The hooks write each folder that they use to `~/.claude/agent-sessions-folders.txt`, so the script finds the sessions from any directory.
 - Run `python3 .claude/scripts/sessions.py --watch` to see the sessions in real time. It draws the list again every 2 seconds. Add a number to change the interval, for example `--watch 5`. Press Ctrl+C to stop.
 - The first line of each prompt goes into the session folder. If the folder is in your vault, do not put secrets in prompts.
 
@@ -101,7 +101,7 @@ web / export-csv                     WORKING          updated 05:07
   Goal       Export the monthly report as a CSV file.
   Running    worker (sonnet:medium) Task 3: write the CSV writer, 6m
              researcher (haiku:medium) Find the date format rules (from worker), 1m
-  Last       04:56 worker done in 3m: Status: DONE
+  Done       04:56 worker done in 3m: Status: DONE
 ```
 
 ### Full-screen view
@@ -110,7 +110,7 @@ Run `python3 .claude/scripts/sessions.py tui` to see the sessions full screen, a
 
 The screen has two views:
 - **List**: one row for each session, with the most urgent session at the top. Under each session, a tree shows its agent calls and skill loads since the last prompt. The panel under the list shows the selected session: the goal, what it needs from you, the last result, and the last item of Done and Decisions. If the terminal is narrower than 100 columns, the list shows one card for each session.
-- **Tree rows in the list**: the ST column shows AGENT for a subagent call and SKILL for a skill load. AGENT is white on blue while the agent runs, blue when it is done, and red when it failed. A call that an agent started is under that agent. ▶ shows a running call, ✓ shows a call that is done, and ✗ shows a failed call. ◆ shows a skill under the agent that loaded it. The skills that an agent file preloads are on one line. The color of the agent name shows the model: cyan for haiku, blue for sonnet, magenta for opus, and green for fable. The model is the model that ran the call, also for a call with the default model.
+- **Tree rows in the list**: the ST column shows AGENT for a subagent call and SKILL for a skill load. AGENT is white on blue while the agent runs, blue when it is done, and red when it failed or the session ended it (exited). A call that an agent started is under that agent. ▶ shows a running call, ✓ shows a call that is done, and ✗ shows a failed or exited call. ◆ shows a skill under the agent that loaded it. The skills that an agent file preloads are on one line. The color of the agent name shows the model: cyan for haiku, blue for sonnet, magenta for opus, and green for fable. The model is the model that ran the call, also for a call with the default model.
 - **Detail**: the Summary tab shows the Goal, Needs you, Done, Decisions, and Next step sections, and a timeline of your prompts, the agent calls, and the skill loads. The Log tab shows the log rows, the newest first.
 
 The meters at the top show the sessions by status, the agent calls of today, and the agent time of today for each model. The Models meter shows the 3 models with the most agent time. It adds the time of all other models as "other".
@@ -123,7 +123,7 @@ The meters at the top show the sessions by status, the agent calls of today, and
 | Tab | Go between the Summary and Log tabs. |
 | / | Search the title and the goal. Enter keeps the search. Esc clears it. |
 | f | Show only one status. Press again for the next status. |
-| a | Show or hide the done sessions. |
+| a | Show or hide the done and exited sessions. |
 | Esc, q | Go back. In the list, Esc clears the search and the filter, and q stops the script. |
 
 If the vault is not linked, the agents write in `~/.claude/agent-sessions`, which is outside the project. Add that folder to `additionalDirectories` in `settings.local.json`, or Claude Code asks for permission.
@@ -134,7 +134,7 @@ Run `python3 .claude/scripts/sessions.py check` from the project root. It shows 
 
 | Cause | What to do |
 |---|---|
-| The session ended, so its Status is done. | Add `--all`. |
+| The session is done or exited. | Add `--all`. |
 | "Folders that the hooks wrote to: none". The hooks did not run. | Start a new Claude Code session. Claude Code reads the hooks only when a session starts. Run `/hooks` in the session to see them. Make sure that `python3` runs in your shell. |
 | "Hooks in ...: no" for both files. | Use this repository as the `.claude` folder of the project, or as `~/.claude`. Claude Code does not read `settings.json` at the root of a project. |
 | The session runs in the cloud (claude.ai/code). | Its files are in its own container, not on your computer. The script cannot show it. |

@@ -27,10 +27,12 @@ import time
 from collections import Counter
 from pathlib import Path
 
-STATUS_ORDER = ["waiting for you", "blocked", "working", "done"]
-STATUS_COLORS = {"waiting for you": "33", "blocked": "31", "working": "32", "done": "90"}
+STATUS_ORDER = ["waiting for you", "blocked", "working", "done", "exited"]
+STATUS_COLORS = {"waiting for you": "33", "blocked": "31", "working": "32", "done": "90", "exited": "90"}
 IDLE_WARNING = 30 * 60  # A working session with no change for this long can be stopped.
 OPEN_LIMIT = 2 * 3600  # A call with no end after this long is not shown as running.
+MAX_DONE = 5  # The view lists at most this many finished calls of the last turn.
+CLOSED_STATUSES = ("done", "exited")  # Hidden in the view, unless --all.
 TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
 NOTICE = "Notice: "  # Marks a Needs you line that the hook wrote for a question.
 STATUS_EVENTS = ("UserPromptSubmit", "Stop", "Notification", "SessionEnd", "PermissionRequest",
@@ -135,22 +137,39 @@ def update_status(path, event, title):
     changes = {"Session": event.get("session_id", "")}
     if name == "UserPromptSubmit" and not (by_auditor and status == "done"):
         changes.update({"Status": "working", "Needs you": "none"})
-    if name in ("UserPromptSubmit", "Stop") and session_name(event.get("transcript_path")):
-        changes["Name"] = clean(session_name(event["transcript_path"]))
-    if name == "Stop" and status == "working":
-        changes["Status"] = "waiting for you"
+    session_title = session_name(event.get("transcript_path")) if name in ("UserPromptSubmit", "Stop") else ""
+    if session_title:
+        changes["Name"] = clean(session_title)
     if name == "Stop" and needs.startswith(NOTICE):
         changes["Needs you"] = "none"
+    if name == "Stop" and status == "working":
+        changes.update(stop_changes(event.get("last_assistant_message"), by_auditor))
     who, asked = event.get("agent_type") or "main", question(event)
     if asked and status == "working":
         changes.update({"Status": "waiting for you", "Needs you": f"{NOTICE}{who} asks: {clean(asked)}"})
     if name in ("PostToolUse", "PostToolUseFailure") and needs.startswith(f"{NOTICE}{who} asks: "):
         changes.update({"Status": "working", "Needs you": "none"})  # The agent that asked runs again.
     if name == "SessionEnd" and not by_auditor:
-        changes.update({"Status": "done", "Needs you": "none"})
+        changes.update({"Status": "exited", "Needs you": "none"})
     if name == "SessionEnd" and by_auditor and status == "working":
         changes.update({"Status": "waiting for you", "Needs you": "The session ended. Say continue in a new session."})
     write_header(path, changes)
+
+
+def reply_is_question(message: str) -> bool:
+    """Return True if the reply ends with a question mark, so the user must answer."""
+    return (message or "").rstrip(" \n\t*_`\"')").endswith(("?", "？"))
+
+
+def stop_changes(message, by_auditor):
+    """Return the header changes for a Stop of a working session. An auditor session has more
+    turns to come, so it only ever waits; a plain session is done unless the reply asks something."""
+    asked = reply_is_question(message)
+    if not message or (by_auditor and not asked):
+        return {"Status": "waiting for you"}
+    if asked:  # Not the NOTICE prefix: PostToolUse resets only NOTICE lines. The next prompt resets this one.
+        return {"Status": "waiting for you", "Needs you": f"Question: {clean(message[-100:])}"}
+    return {"Status": "done", "Needs you": "none"}
 
 
 def session_name(transcript):
@@ -289,7 +308,7 @@ def result_row(event, rows, call_id):
 
 def call_agent(rows, call_id):
     """Return the agent type of the start or resume row of a call."""
-    row = next((row for row in rows if row[2] == call_id), None)
+    row = next((row for row in rows if row[2] == call_id and row[1] in ("start", "resume")), None)
     return row[3].split(" (")[0].split(" @")[0] if row else "agent"
 
 
@@ -379,7 +398,7 @@ def load_sessions(include_done):
             every.append(read_session(path))
         except FileNotFoundError:
             continue  # A hook moved the file after the glob.
-    shown = [s for s in every if include_done or s["status"] != "done"]
+    shown = [s for s in every if include_done or s["status"] not in CLOSED_STATUSES]
     shown.sort(key=lambda s: (rank(s["status"]), -s["updated"]))
     return folders, every, shown
 
@@ -456,14 +475,40 @@ def session_lines(session):
         heading, caller = "Running" if index == 0 else "", f" ({row[5].split(' @')[0]})" if row[5:] and row[5] else ""
         took = duration(time.time() - row_time(row))
         lines.append(f"  {heading:<10} {row[3].split(' @')[0]} {row[4]}{caller}, {took}")
-    ends = [row for row in rows if row[1] == "end"]
-    if ends:
-        last = ends[-1]
-        outcome = f"done in {last[4][4:]}" if last[4].startswith("run ") else last[4]
-        lines.append(f"  {'Last':<10} {clock(row_time(last))} {last[3].split(' @')[0]} {outcome}: {last[5]}")
+    lines += done_lines(rows)
     idle = time.time() - session["updated"]
     if status == "working" and not running and idle > IDLE_WARNING:
         lines.append(f"  {'Note':<10} no change for {duration(idle)}. Is the session still open?")
+    return lines
+
+
+def agent_outcome(end_row):
+    """Return "done", "exited" or "failed" for an end row, or "" for a message that went to a session."""
+    detail = end_row[4] if len(end_row) > 4 else ""
+    if detail.startswith("run "):
+        return "done"
+    return {"stopped": "exited", "failed": "failed"}.get(detail, "")
+
+
+def done_lines(rows):
+    """Return the lines of the calls that ended since the last prompt. If none, return the last end."""
+    last_prompt = max((i for i, row in enumerate(rows) if row[1] == "prompt"), default=-1)
+    ends = [row for row in rows if row[1] == "end" and agent_outcome(row)]
+    finished = [row for row in rows[last_prompt + 1:] if row in ends][-MAX_DONE:]
+    if not finished and ends:
+        finished = ends[-1:]
+        heading_text = "Last"
+    else:
+        heading_text = "Done"
+    lines = []
+    for index, row in enumerate(finished):
+        outcome = agent_outcome(row)
+        outcome = f"done in {row[4][4:]}" if outcome == "done" else outcome
+        result = row[5] if len(row) > 5 else ""
+        heading = heading_text if index == 0 else ""
+        # A failed call has "-" as its agent: take the agent type from the start row of the call.
+        agent = row[3].split(" @")[0] if row[3] != "-" else call_agent(rows, row[2])
+        lines.append(f"  {heading:<10} {clock(row_time(row))} {agent} {outcome}: {result}")
     return lines
 
 

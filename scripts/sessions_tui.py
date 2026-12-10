@@ -18,8 +18,9 @@ import sessions
 
 REFRESH_MS = 2000
 NARROW_WIDTH = 100
+# The order must match sessions.STATUS_ORDER: the meters use it.
 STATUS_LOOK = {"waiting for you": ("WAIT", "yellow"), "blocked": ("BLOCK", "red"),
-               "working": ("WORK", "green"), "done": ("DONE", "white")}
+               "working": ("WORK", "green"), "done": ("DONE", "white"), "exited": ("EXIT", "white")}
 MODEL_COLORS = {"haiku": "cyan", "sonnet": "blue", "opus": "magenta", "fable": "green"}
 MAX_MODELS = 3  # The Models meter adds the agent time of the other models as "other".
 EVENT_COLORS = {"prompt": "yellow", "start": "green", "resume": "cyan", "end": "white"}
@@ -54,13 +55,14 @@ def agent_calls(rows):
     for row in (row for row in rows if row[1] in ("start", "resume")):
         name, _, settings = row[3].partition(" (")
         end, agent_id, settings = ends.get(row[2]), agent_ids.get(row[2], ""), settings.rstrip(")")
+        outcome = sessions.agent_outcome(end) if end else ""
         # A resume runs on the model of the earlier call of its agent. Old logs have no model that ran.
         model = short_model(ran_on.get(row[2]) or models.get(agent_id) or settings.split(":")[0] or "unknown")
         models.update({agent_id: model} if agent_id else {})
         calls.append(dict(caller_of(row), kind="call", id=row[2], agent=name.split(" @")[0], agent_id=agent_id,
                           model=model, effort=settings.partition(":")[2], resumed=row[1] == "resume",
                           task=row[4], start=sessions.row_time(row), end=end and sessions.row_time(end),
-                          failed=field(end or [], 4) in ("failed", "stopped"), result=field(end or [], 5)))
+                          outcome=outcome, failed=outcome in ("failed", "exited"), result=field(end or [], 5)))
     return calls
 
 
@@ -358,7 +360,7 @@ def panel_lines(session, width):
     rows = [("Goal", session["goal"], "")]
     if needs_you(session):
         rows.append(("Needs you", needs_you(session), "yellow"))
-    rows += [("Last", f"{c['agent']} {'failed' if c['failed'] else 'done in ' + sessions.duration(run_time(c))}: "
+    rows += [("Last", f"{c['agent']} {c['outcome'] if c['failed'] else 'done in ' + sessions.duration(run_time(c))}: "
               f"{c['result']}", "red" if c["failed"] else "") for c in [c for c in calls if c["end"]][-1:]]
     rows += [("Done", item, "") for item in section(session["text"], "Done")[-1:]]
     rows += [("Decided", item, "") for item in section(session["text"], "Decisions")[-1:]]
