@@ -262,6 +262,9 @@ def now_segment(session, size, quiet):
 # range of body lines stays visible.
 
 
+METER_FIXED_WIDTH = 11  # The label, "[" and "]" of a meter.
+
+
 def header_lines(app, width):
     """Return htop meters: sessions by status, agent calls today, and agent time today by model."""
     size = max(min(width // 3, 40), 10)
@@ -275,8 +278,13 @@ def header_lines(app, width):
     new_count = app.new_count()
     new_badge = [(f" {new_count} new ", "black on_orange bold")] if new_count else []
     stuck_badge = [(f" {app.stuck_count()} stuck ", "black on_orange bold")] if app.stuck_count() else []
-    return [(align_right(meter("Sessions", status_parts, size) + [(" " + statuses + " ", "")] + new_badge + stuck_badge,
-                         time.strftime("%H:%M:%S"), width), ""),
+    badges = new_badge + stuck_badge
+    badge_width = sum(sum(map(char_width, text)) for text, _ in badges)
+    if METER_FIXED_WIDTH + size + len(statuses) + 2 + badge_width > width:
+        statuses = ""  # In a narrow terminal the badges matter more than the status counts.
+    status_text = [(" " + statuses + " ", "")] if statuses else [(" ", "")]
+    return [(align_right(meter("Sessions", status_parts, min(size, max(width - METER_FIXED_WIDTH - badge_width - 1, 4)))
+                         + status_text + badges, time.strftime("%H:%M:%S"), width), ""),
             (meter("Agents", [(running, "green"), (len(calls) - running, "white")], size)
              + [(f" {running} running, {len(calls)} calls today", "")], ""),
             (meter("Models", model_parts, size) + [(" " + model_text, "")], "")]
@@ -517,7 +525,9 @@ def agent_cell(item, title, narrow):
 
 def agent_row(item, columns, narrow):
     cells = [agent_cell(item, title, narrow) for title, _ in columns]
-    segments = [(fit(text, size), style) for (text, style), (_, size) in zip(cells, columns)]
+    last = len(columns) - 1
+    segments = [(fit(text, size) if index == last else fit(text, size - 1) + " ", style)
+                for index, ((text, style), (_, size)) in enumerate(zip(cells, columns))]
     return [call_mark(item["call"], item["quiet"])] + segments
 
 
@@ -560,6 +570,11 @@ def ended_calls_text(session):
                      for call in calls)
 
 
+def inbox_title(title, size):
+    """Return the title if it fits, else its name without the branch, cut to size."""
+    return title if len(title) <= size else cut(title.split(" / ")[0], size)
+
+
 def inbox_entry(session, selected, width):
     """Return the lines of one waiting session: badge line, goal, the full needs text, and the ended calls.
     The narrow card follows the phone mockup: shorter wait text, no Goal label, no heading, no calls."""
@@ -567,7 +582,8 @@ def inbox_entry(session, selected, width):
     indent, wrap_width = (3, width - 6) if narrow else (8, width - 10)
     pad, waited = " " * indent, sessions.duration(time.time() - session["header_time"])
     wait_text = f"{waited} wait" if narrow else f"waiting {waited} since {sessions.clock(session['header_time'])[-5:]}"
-    lines = [([badge(session["status"]), (fit(" " + session["title"], 15), "bold"), (wait_text, "")],
+    title_room = width - len(badge(session["status"])[0]) - len(wait_text) - 3
+    lines = [([badge(session["status"]), (" " + inbox_title(session["title"], title_room), "bold"), ("  " + wait_text, "")],
               SELECTED if selected else "")]
     if session["goal"]:
         lines.append(([(pad + ("" if narrow else "Goal "), "dim"), (cut(session["goal"], wrap_width), "dim")], ""))

@@ -347,6 +347,41 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class LayoutGapTest(unittest.TestCase):
+    """Fixes found by running the viewer: touching columns, a cut wait text, lost badges."""
+
+    def test_agents_columns_do_not_touch(self):
+        app = make_app(*SESSIONS)
+        app.handle("g")
+        wide = [line for line in screen_text(app, 120) if line.startswith("▶")][0]
+        self.assertEqual([wide[2 + end - 1] for end in (11, 22, 36)], [" ", " ", " "])  # AGENT, MODEL, SESSION
+        narrow = [line for line in screen_text(app, 40) if line.startswith("▶")][0]
+        self.assertEqual([narrow[2 + end - 1] for end in (10, 23)], [" ", " "])  # AGENT, SESSION
+
+    def test_inbox_title_wait_text_and_branch(self):
+        waiting = make_session("shop-app", status="waiting for you", needs="Pick one", waiting_since=7)
+        waiting["title"] = "shop-app / no branch"
+        app = make_app(waiting)
+        app.handle("n")
+        wide = [line for line in screen_text(app, 120) if "WAIT" in line][0]
+        self.assertIn("shop-app / no branch  waiting 7s since", wide)
+        narrow = [line for line in screen_text(app, 40) if "WAIT" in line][0]
+        self.assertIn("shop-app / no branch  7s wait", narrow)
+        self.assertLessEqual(len(narrow), 40)
+        waiting["title"] = "very-long-session-name / some-branch"
+        app = make_app(waiting)
+        app.handle("n")
+        cut_line = [line for line in screen_text(app, 40) if "WAIT" in line][0]
+        self.assertIn("very-long-session-name  7s wait", cut_line)
+        self.assertLessEqual(len(cut_line), 40)
+
+    def test_header_keeps_badges_at_40_columns(self):
+        app = make_app(*SESSIONS, make_session("new-one", calls=[("worker", "sonnet:medium", "task", 700)]), seen_ago=100000)
+        first = screen_text(app, 40)[0]
+        self.assertIn(" new", first)
+        self.assertLessEqual(len(first), 40)
+
+
 class StuckTest(unittest.TestCase):
     def stuck_app(self):
         session = make_session("tests", calls=[("tester", "sonnet:medium", "run integration tests", 1260),
@@ -360,6 +395,11 @@ class StuckTest(unittest.TestCase):
             self.assertIn("▶!tester", text)
             self.assertIn("quiet 7m", text)
             self.assertIn("▶ worker", text)
+
+    def test_header_keeps_stuck_badge_at_40_columns(self):
+        first = screen_text(self.stuck_app(), 40)[0]
+        self.assertIn("1 stuck", first)
+        self.assertLessEqual(len(first), 40)
 
     def test_now_column_stuck_text(self):
         wide = screen_text(self.stuck_app(), 120)
