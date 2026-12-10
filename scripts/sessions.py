@@ -125,6 +125,11 @@ def is_complete(row):
     return len(row) >= 5
 
 
+def running_calls(rows, now):
+    """Return the open calls that are young enough to be running."""
+    return [row for row in open_calls(rows) if now - row_time(row) < OPEN_LIMIT]
+
+
 def open_calls(rows):
     """Return the start and resume rows that have no end row."""
     ended = {row[2] for row in rows if row[1] == "end"}
@@ -324,7 +329,8 @@ def update_status(event, work):
     if name == "Stop" and needs.startswith(NOTICE):
         changes["Needs you"] = "none"
     if name == "Stop" and status == "working":
-        changes.update(stop_changes(event.get("last_assistant_message"), by_auditor))
+        waiting_for_agents = bool(running_calls(read_log(path.with_suffix(".log")), time.time()))
+        changes.update(stop_changes(event.get("last_assistant_message"), by_auditor, waiting_for_agents))
     who, asked = event.get("agent_type") or "main", question(event)
     if asked and status == "working":
         changes.update({"Status": "waiting for you", "Needs you": f"{NOTICE}{who} asks: {clean(asked)}"})
@@ -342,14 +348,18 @@ def reply_is_question(message: str) -> bool:
     return (message or "").rstrip(" \n\t*_`\"')").endswith(("?", "？"))
 
 
-def stop_changes(message, by_auditor):
-    """Return the header changes for a Stop of a working session. An auditor session has more
-    turns to come, so it only ever waits; a plain session is done unless the reply asks something."""
-    asked = reply_is_question(message)
-    if not message or (by_auditor and not asked):
-        return {"Status": "waiting for you"}
-    if asked:  # Not the NOTICE prefix: PostToolUse resets only NOTICE lines. The next prompt resets this one.
+def stop_changes(message, by_auditor, waiting_for_agents):
+    """Return the header changes for a Stop of a working session. A question always waits for you.
+    The main turn also ends when it waits for agents that run on: the session keeps working, and
+    the Stop after the agents' result settles it. An auditor session has more turns to come, so it
+    only ever waits; a plain session is done."""
+    # A question has no NOTICE prefix: PostToolUse resets only NOTICE lines. The next prompt resets it.
+    if reply_is_question(message):
         return {"Status": "waiting for you", "Needs you": f"Question: {clean(message[-100:])}"}
+    if waiting_for_agents:
+        return {}
+    if not message or by_auditor:
+        return {"Status": "waiting for you"}
     return {"Status": "done", "Needs you": "none"}
 
 
@@ -655,6 +665,14 @@ def shown_status(status, updated, now):
     return "stale" if status == "working" and now - updated > STALE_AFTER else status
 
 
+def status_with_calls(status, updated, now, has_running_call):
+    """Return the status to show. A session that an older hook marked done still has agents that
+    run: it works. A working session with a running call is not stale."""
+    if has_running_call:
+        return "working" if status == "done" else status
+    return shown_status(status, updated, now)
+
+
 def read_session(path):
     text = path.read_text()
     lines, header = text.splitlines(), read_header(text)
@@ -663,8 +681,8 @@ def read_session(path):
     updated = max(p.stat().st_mtime for p in (path, log) if p.exists())
     status = header.get("status", "unknown").lower()
     now = time.time()
-    if "## State" not in text and not [row for row in open_calls(rows) if now - row_time(row) < OPEN_LIMIT]:
-        status = shown_status(status, updated, now)  # An auditor session and a running call keep "working".
+    if "## State" not in text:  # An auditor session writes its own status.
+        status = status_with_calls(status, updated, now, bool(running_calls(rows, now)))
     return {
         "path": path,
         "text": text,
@@ -687,7 +705,7 @@ def session_lines(session):
     prompts = [row for row in rows if row[1] == "prompt"]
     if len(prompts) > 1:
         lines.append(f"  {'Asked':<10} {clock(row_time(prompts[-1]))} {prompts[-1][4]}")
-    running = [row for row in open_calls(rows) if time.time() - row_time(row) < OPEN_LIMIT]
+    running = running_calls(rows, time.time())
     for index, row in enumerate(running):
         heading, caller = "Running" if index == 0 else "", f" ({row[5].split(' @')[0]})" if row[5:] and row[5] else ""
         took = duration(time.time() - row_time(row))

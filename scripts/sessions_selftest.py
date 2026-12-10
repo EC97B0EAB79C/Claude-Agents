@@ -259,6 +259,8 @@ def check_stale(root, failures):
     send(env, {**AGENT_CALL})
     age_files(both, old)
     expect("running_call_not_stale", sessions.read_session(session_file)["status"], "working", failures)
+    send(env, {"hook_event_name": "PostToolUse", "tool_name": "Agent", "tool_use_id": AGENT_CALL["tool_use_id"],
+               "tool_response": {"status": "completed", "content": "All done here"}})
     send(env, {"hook_event_name": "Stop", "last_assistant_message": "Done."})
     age_files(both, old)
     expect("done_not_stale", sessions.read_session(session_file)["status"], "done", failures)
@@ -295,6 +297,47 @@ def check_branch_change(root, failures):
     kept = stray.exists()
     send(env, PROMPT)
     expect("tool_event_skips_placeholder_search", (kept, stray.exists()), (True, False), failures)
+
+
+def check_waiting_for_agents(root, failures):
+    """A Stop while agent calls run on keeps the session working. The Stop after their result settles it."""
+    env = make_env(root / "agents")
+    session_file = Path(env["SESSIONS_DIR"]) / "project--session.md"
+    shown = []
+    send(env, PROMPT)
+    send(env, AGENT_CALL)
+    send(env, {"hook_event_name": "PostToolUse", "tool_name": "Agent", "tool_use_id": AGENT_CALL["tool_use_id"],
+               "tool_response": {"status": "async_launched", "agentId": "agent1", "agentType": "worker"}})
+    send(env, {"hook_event_name": "Stop", "last_assistant_message": "Waiting for the agent."})
+    shown.append(header_value(session_file, "Status"))
+    send(env, {"hook_event_name": "SubagentStop", "agent_id": "agent1", "agent_type": "worker",
+               "last_assistant_message": "Result"})
+    shown.append(header_value(session_file, "Status"))  # The main agent reads the result: still working.
+    send(env, {"hook_event_name": "Stop", "last_assistant_message": "All finished."})
+    shown.append(header_value(session_file, "Status"))
+    expect("stop_with_open_call_keeps_working", shown, ["working", "working", "done"], failures)
+    send(env, PROMPT)
+    send(env, {**AGENT_CALL, "tool_use_id": "toolu_dddddd4"})
+    send(env, {"hook_event_name": "Stop", "last_assistant_message": "Which one do you want?"})
+    expect("stop_question_with_open_call_waits", header_value(session_file, "Status"), "waiting for you", failures)
+
+
+def check_done_with_open_call(root, failures):
+    """A file that an older hook marked done, with a running call, shows as working. A closed
+    status that the user or the auditor wrote stays."""
+    env = make_env(root / "olddone")
+    session_file = Path(env["SESSIONS_DIR"]) / "project--session.md"
+    send(env, PROMPT)
+    send(env, AGENT_CALL)
+    text = session_file.read_text()
+    shown = {}
+    for status in ("done", "exited"):
+        session_file.write_text(text.replace("Status: working", f"Status: {status}"))
+        shown[status] = sessions.read_session(session_file)["status"]
+    session_file.write_text(text.replace("Status: working", "Status: done") + "\n## State\n")
+    shown["auditor done"] = sessions.read_session(session_file)["status"]
+    wanted = {"done": "working", "exited": "exited", "auditor done": "done"}
+    expect("old_done_with_open_call_shows_working", shown, wanted, failures)
 
 
 def check_heartbeat(root, failures):
@@ -411,7 +454,7 @@ def main() -> int:
     root = Path(tempfile.mkdtemp(prefix="sessions-selftest-"))
     failures, finished = [], False
     checks = [check_cases, check_parallel_hooks, check_stop_probe, check_git_fault_once, check_stale,
-              check_heartbeat, check_branch_change, check_lock_busy, check_lock_fallbacks, check_atomic_write]
+              check_waiting_for_agents, check_done_with_open_call, check_heartbeat, check_branch_change, check_lock_busy, check_lock_fallbacks, check_atomic_write]
     try:
         for check in checks:
             guarded(check, root, failures)
