@@ -75,7 +75,7 @@ Each Claude Code session in a project with these files gets a session file, also
 
 - The folder is `$SESSIONS_DIR`. If it is not set and the vault is linked, it is `../vault/Agent/sessions`, so Obsidian shows it on your phone. Otherwise, it is `~/.claude/agent-sessions`.
 - The session file is `<project>--<branch>.md`. Its top lines are Status, Goal, Needs you, and Name. Name is the session name: the name that you set with `/rename`, else the name that Claude Code makes. The displays show the Name in place of the Goal. If a session has no name yet, they show the Goal. In auditor sessions, its Done and Decisions lines tell what the agents did and why.
-- Hooks in `settings.json` keep the file current. No AI model runs in them.
+- Hooks in `settings.json` keep the file current. No AI model runs in them. A hook never prints and always ends without an error. If a hook fails, it writes one row to `~/.claude/sessions-hook.log` (`time | error | event | text`); the file moves to `sessions-hook.log.1` at 256 KB. Each `git` call in a hook stops after 3 seconds.
 
 | Hook event | What the hook does |
 |---|---|

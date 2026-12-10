@@ -24,6 +24,7 @@ import os
 import subprocess
 import sys
 import time
+import traceback
 from collections import Counter
 from pathlib import Path
 
@@ -39,6 +40,9 @@ STATUS_EVENTS = ("UserPromptSubmit", "Stop", "Notification", "SessionEnd", "Perm
                  "PreToolUse", "PostToolUse", "PostToolUseFailure")
 AGENT_TOOLS = ("Agent", "Task", "SendMessage")
 REGISTRY = Path.home() / ".claude" / "agent-sessions-folders.txt"
+HOOK_LOG = Path.home() / ".claude" / "sessions-hook.log"
+HOOK_LOG_LIMIT = 256 * 1024
+GIT_TIMEOUT = 3  # A slow or hung git must not hold up each tool call.
 TAIL_BYTES = 1024 * 1024  # Claude Code writes the session name again near the end of the transcript.
 
 
@@ -63,10 +67,9 @@ def register(folder):
             file.write(folder + "\n")
 
 
-def session_path(project, branch=""):
+def session_path(project, branch):
     project = Path(project).resolve()
     folder = sessions_dir(project)
-    branch = branch or git_branch(project)
     if not branch:  # A folder that holds more than one repository: use its newest session.
         found = sorted(folder.glob(f"{project.name}--*.md"), key=lambda path: path.stat().st_mtime)
         return found[-1] if found else folder / f"{project.name}--session.md"
@@ -74,8 +77,11 @@ def session_path(project, branch=""):
 
 
 def git_branch(project):
-    result = subprocess.run(["git", "-C", str(project), "branch", "--show-current"],
-                            capture_output=True, text=True)
+    try:
+        result = subprocess.run(["git", "-C", str(project), "branch", "--show-current"],
+                                capture_output=True, text=True, timeout=GIT_TIMEOUT)
+    except (OSError, subprocess.SubprocessError):  # No git, or git timed out.
+        return ""
     return result.stdout.strip()
 
 
@@ -118,8 +124,9 @@ def handle_hook(event):
     if event.get("prompt", "").startswith("<task-notification>"):
         return  # Claude Code sends the result of a background agent as a prompt. The user did not write it.
     project = os.environ.get("CLAUDE_PROJECT_DIR") or event.get("cwd", ".")
-    path = session_path(project)
-    title = f"{Path(project).resolve().name} / {git_branch(project) or 'no branch'}"
+    branch = git_branch(project)
+    path = session_path(project, branch)
+    title = f"{Path(project).resolve().name} / {branch or 'no branch'}"
     move_placeholders(path, event.get("session_id", ""), title)
     if event.get("hook_event_name") in STATUS_EVENTS:
         update_status(path, event, title)
@@ -129,6 +136,31 @@ def handle_hook(event):
         with log.open("a") as file:
             for row in log_rows(event, read_log(log), project):
                 file.write(" | ".join([time.strftime(TIME_FORMAT)] + [clean(f) for f in row]) + "\n")
+
+
+def hook_log(kind, event_name, text):
+    """Add one row to the hook log. The hook cannot report on stdout or stderr, so this log is
+    the only place where a fault shows."""
+    try:
+        if HOOK_LOG.exists() and HOOK_LOG.stat().st_size > HOOK_LOG_LIMIT:
+            os.replace(HOOK_LOG, HOOK_LOG.with_suffix(".log.1"))
+        HOOK_LOG.parent.mkdir(parents=True, exist_ok=True)
+        row = " | ".join([time.strftime(TIME_FORMAT), kind, event_name, " ".join(text.split())])
+        with HOOK_LOG.open("a") as file:
+            file.write(row + "\n")
+    except OSError:
+        pass
+
+
+def run_hook(stream):
+    """Handle one hook event. A fault goes to the hook log; the hook always ends without an error."""
+    event_name = ""
+    try:
+        event = json.load(stream)
+        event_name = str(event.get("hook_event_name", ""))
+        handle_hook(event)
+    except Exception:
+        hook_log("error", event_name, " / ".join(traceback.format_exc().splitlines()))
 
 
 # Session file: the hooks keep the header current. The auditor adds a "## State" section.
@@ -554,9 +586,10 @@ def paint(text, status):
 
 def main(args):
     if args[:1] == ["hook"]:
-        handle_hook(json.load(sys.stdin))
+        run_hook(sys.stdin)
     elif args[:1] == ["path"]:
-        path = session_path(Path.cwd(), args[2] if args[1:2] == ["--branch"] else "")
+        branch = args[2] if args[1:2] == ["--branch"] else ""
+        path = session_path(Path.cwd(), branch or git_branch(Path.cwd()))
         path.parent.mkdir(parents=True, exist_ok=True)
         print(path)
     elif args[:1] == ["check"]:
