@@ -208,6 +208,19 @@ def check_parallel_hooks(root, failures):
           f"without the lock {broken} rounds lost or doubled a row")
 
 
+def check_stop_probe(root, failures):
+    """Each Stop writes one probe row with the state of the message, and never the message text."""
+    env = make_env(root / "probe")
+    send(env, {"hook_event_name": "Stop", "last_assistant_message": "Secret words here"})
+    send(env, {"hook_event_name": "Stop"})
+    log_text = (Path(env["HOME"]) / ".claude" / "sessions-hook.log").read_text()
+    rows = hook_log_rows(env, "probe")
+    wanted = (2, True, True, False)
+    actual = (len(rows), "last_assistant_message=present len=17" in rows[0],
+              "last_assistant_message=missing" in rows[1], "Secret" in log_text)
+    expect("stop_probe_logged", actual, wanted, failures)
+
+
 def check_lock_busy(root, failures):
     """Hold the lock here. The hook must wait about LOCK_WAIT, then go on, and log one lock row."""
     import fcntl
@@ -279,6 +292,7 @@ def main() -> int:
         run_case(case, env, session_file, failures)
     check_bad_json(env, failures)
     check_parallel_hooks(root, failures)
+    check_stop_probe(root, failures)
     check_lock_busy(root, failures)
     check_lock_fallbacks(root, failures)
     check_atomic_write(root, failures)

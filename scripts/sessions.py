@@ -222,12 +222,21 @@ def write_atomic(path, text):
         raise
 
 
+def stop_probe_text(event):
+    """Return what the Stop payload has: its keys, and if last_assistant_message is there. Never the text."""
+    message = event.get("last_assistant_message")
+    state = "missing" if message is None else "empty" if not str(message).strip() else f"present len={len(str(message))}"
+    return f"last_assistant_message={state} keys={sorted(event)}"
+
+
 def run_hook(stream):
     """Handle one hook event. A fault goes to the hook log; the hook always ends without an error."""
     event_name = ""
     try:
         event = json.load(stream)
         event_name = str(event.get("hook_event_name", ""))
+        if event_name == "Stop":  # Probe: remove it when the logs show if Stop has a message.
+            hook_log("probe", "Stop", stop_probe_text(event))
         handle_hook(event)
     except Exception:
         hook_log("error", event_name, " / ".join(traceback.format_exc().splitlines()))
@@ -552,6 +561,8 @@ def check():
     print("Folders that the hooks wrote to:" + ("" if folders else " none. The hooks did not run on this computer."))
     for folder in folders:
         print(f"  {folder}: {len(list(Path(folder).glob('*.md')))} session files")
+    probes = [line for line in HOOK_LOG.read_text().splitlines() if " | probe | " in line] if HOOK_LOG.exists() else []
+    print(f"Stop probe: {probes[-1] if probes else 'none yet'}")  # Remove with the probe in run_hook.
     for settings in (project / ".claude" / "settings.json", Path.home() / ".claude" / "settings.json"):
         found = settings.exists() and "sessions.py" in settings.read_text()
         print(f"Hooks in {settings}: {'yes' if found else 'no'}")

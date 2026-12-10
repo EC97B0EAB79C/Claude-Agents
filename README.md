@@ -136,6 +136,7 @@ Run `python3 .claude/scripts/sessions.py check` from the project root. It shows 
 | Cause | What to do |
 |---|---|
 | The session is done or exited. | Add `--all`. |
+| "Stop probe: ..." shows `last_assistant_message=missing`. | Claude Code sent no message with the Stop event, so a reply that ends with a question mark is not found, and the session shows done. The line comes from the last `probe` row of `~/.claude/sessions-hook.log`: the state of the message, `empty` or `present len=<n>`, and the keys of the event. The text of the reply is never logged. "none yet" means no Stop event came yet. This probe is temporary. |
 | "Folders that the hooks wrote to: none". The hooks did not run. | Start a new Claude Code session. Claude Code reads the hooks only when a session starts. Run `/hooks` in the session to see them. Make sure that `python3` runs in your shell. |
 | "Hooks in ...: no" for both files. | Use this repository as the `.claude` folder of the project, or as `~/.claude`. Claude Code does not read `settings.json` at the root of a project. |
 | The session runs in the cloud (claude.ai/code). | Its files are in its own container, not on your computer. The script cannot show it. |
