@@ -15,6 +15,7 @@ import unicodedata
 from collections import Counter
 
 import sessions
+from agent_tracking import agent_calls, caller_of, is_running, run_time, skill_loads
 
 REFRESH_MS = 2000
 NARROW_WIDTH = 100
@@ -45,64 +46,6 @@ BLANK = ([], "")
 
 
 # Data from the session files
-
-
-def field(row, index):
-    return row[index] if len(row) > index else ""
-
-
-def agent_calls(rows):
-    """Join each start and resume row with its end row. Return one call for each, oldest first."""
-    ends = {row[2]: row for row in rows if row[1] == "end"}
-    agent_ids = {row[2]: row[3].split(" @")[1] for row in rows if row[1] in ("launch", "end") and " @" in row[3]}
-    ran_on = {row[2]: field(row, 6) for row in rows if row[1] in ("launch", "end") and field(row, 6)}
-    calls, models = [], {}
-    for row in (row for row in rows if row[1] in ("start", "resume")):
-        name, _, settings = row[3].partition(" (")
-        end, agent_id, settings = ends.get(row[2]), agent_ids.get(row[2], ""), settings.rstrip(")")
-        outcome = sessions.agent_outcome(end) if end else ""
-        # A resume runs on the model of the earlier call of its agent. Old logs have no model that ran.
-        model = short_model(ran_on.get(row[2]) or models.get(agent_id) or settings.split(":")[0] or "unknown")
-        models.update({agent_id: model} if agent_id else {})
-        calls.append(dict(caller_of(row), kind="call", id=row[2], agent=name.split(" @")[0], agent_id=agent_id,
-                          model=model, effort=settings.partition(":")[2], resumed=row[1] == "resume",
-                          task=row[4], start=sessions.row_time(row), end=end and sessions.row_time(end),
-                          outcome=outcome, failed=outcome in ("failed", "exited"), result=field(end or [], 5)))
-    return calls
-
-
-def short_model(model):
-    """Return haiku, sonnet, opus, or fable for a model id that has one of these names, else the model."""
-    return next((name for name in MODEL_COLORS if name in model), model)
-
-
-def skill_loads(rows):
-    """Return one node for each skill load, and one node for the preloaded skills of each call."""
-    nodes, preloaded = [], {}
-    for row in (row for row in rows if row[1] == "skill"):
-        if row[4] == "preloaded" and row[2] in preloaded:
-            preloaded[row[2]]["skill"] += ", " + row[3]
-            continue
-        node = dict(caller_of(row), kind="skill", skill=row[3], detail=row[4], start=sessions.row_time(row),
-                    call=row[2] if row[4] == "preloaded" else "")
-        nodes.append(node)
-        preloaded.update({row[2]: node} if node["call"] else {})
-    return nodes
-
-
-def caller_of(row):
-    """Return the caller agent type and agent id of a row, from "from worker @a1b2"."""
-    caller = field(row, 5)
-    agent, _, agent_id = caller[5:].partition(" @") if caller.startswith("from ") else ("", "", "")
-    return {"caller": agent, "caller_id": agent_id}
-
-
-def is_running(call):
-    return call["end"] is None and time.time() - call["start"] < sessions.OPEN_LIMIT
-
-
-def run_time(call):
-    return (call["end"] or time.time()) - call["start"]
 
 
 def turn_nodes(rows):

@@ -701,6 +701,8 @@ def read_session(path):
         "status": status,
         "goal": header.get("goal", ""),
         "name": header.get("name", ""),
+        "session_id": header.get("session", ""),
+        "header_time": path.stat().st_mtime,
         "needs": header.get("needs you", "none"),
         "rows": rows,
         "updated": updated,
