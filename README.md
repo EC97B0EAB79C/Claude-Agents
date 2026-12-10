@@ -90,6 +90,7 @@ Each Claude Code session in a project with these files gets a session file, also
 | PreToolUse (Bash, `git commit`) | `check-secrets.py` stops a commit if an added line looks like a key, a token, or a password. It is in all sessions, also without the auditor. |
 
 - `settings.json` also has permission rules for all sessions: Claude Code asks you before each `git push`, and it blocks force-push and a push to `main` or `master`.
+- Each hook in `settings.json` has a timeout of 10 seconds, so a stuck hook cannot hold up a tool call. The PostToolUse matcher stays `*`: the hook resets a question after your answer and moves the heartbeat of the log on each tool event.
 - Claude Code reads the hooks only when a session starts. After you change `settings.json`, start a new session.
 - If the auditor makes a new branch after the first prompt, the hook moves the session file and its log to the new branch.
 - Run `python3 .claude/scripts/sessions.py` to see all open sessions. Each session lists the agent calls that ended since your last prompt under Done, at most 5. A call that the session end stopped shows as exited. Add `--all` to also see the done and exited sessions. The hooks write each folder that they use to `~/.claude/agent-sessions-folders.txt`, so the script finds the sessions from any directory.
