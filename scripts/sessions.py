@@ -80,7 +80,8 @@ def git_branch(project):
     try:
         result = subprocess.run(["git", "-C", str(project), "branch", "--show-current"],
                                 capture_output=True, text=True, timeout=GIT_TIMEOUT)
-    except (OSError, subprocess.SubprocessError):  # No git, or git timed out.
+    except (OSError, subprocess.SubprocessError) as error:  # No git, or git timed out.
+        hook_log("git", "", f"{type(error).__name__}: {error}")
         return ""
     return result.stdout.strip()
 
