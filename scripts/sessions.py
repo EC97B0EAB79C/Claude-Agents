@@ -44,6 +44,7 @@ SORT_ORDERS = ["status", "updated", "name", "age"]
 CLOSED_STATUSES = ("done", "exited")  # Hidden in the view, unless --all.
 TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
 NOTICE = "Notice: "  # Marks a Needs you line that the hook wrote for a question.
+IDLE_NOTICE = "Claude is waiting for your input"  # The Notification after 60 s without input.
 STATUS_EVENTS = ("UserPromptSubmit", "Stop", "Notification", "SessionEnd", "PermissionRequest",
                  "PreToolUse", "PostToolUse", "PostToolUseFailure")
 PLACEHOLDER_EVENTS = ("UserPromptSubmit", "Stop", "SessionEnd")  # Events that look for a file of an earlier branch.
@@ -479,16 +480,22 @@ def question_rows(event, rows):
     """Return the ask row of a question, or the answered row that closes open asks, like the Needs you
     line of update_status: a tool event of the agent that asked, Stop, and SessionEnd close them."""
     name, who = event.get("hook_event_name"), event.get("agent_type") or "main"
-    asked = question(event)
-    if asked:
+    asked, open_by = question(event), {row_who for _, row_who, _ in pending_questions(rows)}
+    if asked and not (name == "Notification" and (who in open_by or is_idle_notice(event))):
         call_id = "#" + event["tool_use_id"][-6:] if event.get("tool_use_id") else "-"
         return [["ask", call_id, who, asked, ""]]
-    open_by = {row_who for _, row_who, _ in pending_questions(rows)}
     if name in ("PostToolUse", "PostToolUseFailure") and who in open_by:
         return [["answered", "-", who, "-", ""]]
     if name in ("Stop", "SessionEnd") and open_by:
         return [["answered", "-", "*", "-", ""]]
     return []
+
+
+def is_idle_notice(event):
+    """Say if a Notification only tells that the session is idle. It asks no question, and no
+    tool event would close it: as an ask it would stay open until the next prompt."""
+    return (event.get("notification_type") == "idle_prompt"
+            or str(event.get("message", "")).startswith(IDLE_NOTICE))
 
 
 def pending_questions(rows):

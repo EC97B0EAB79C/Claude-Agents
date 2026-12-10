@@ -485,8 +485,8 @@ def session_questions(session):
     not the copy of one of them. A log from before ask rows gives only the Needs you text."""
     asked = [f"{who} asks: {text}" for _, who, text in sessions.pending_questions(session["rows"])]
     needs = needs_you(session)
-    copies = {sessions.NOTICE + text for text in asked}
-    return asked + ([needs] if needs and needs not in copies else [])
+    copies = {(sessions.NOTICE + text).strip() for text in asked}  # read_header strips the cut text.
+    return asked + ([needs] if needs and needs.strip() not in copies else [])
 
 
 def waiting_sessions(sessions_list):

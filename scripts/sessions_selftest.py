@@ -521,6 +521,29 @@ def check_ask_rows(root, failures):
             [["answered", "-", "worker", "-", ""], ["answered", "-", "*", "-", ""]]), failures)
 
 
+def check_notification_asks(root, failures):
+    """The Notification of a permission prompt is no second ask, and an idle notice is no ask. A failed
+    tool closes the ask of its agent, and SessionEnd closes all."""
+    env = make_env(root / "notify")
+    log_file = (Path(env["SESSIONS_DIR"]) / "project--session.md").with_suffix(".log")
+    send(env, PROMPT)
+    send(env, {"hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": {"command": "ls"}})
+    send(env, {"hook_event_name": "Notification", "message": "Claude needs your permission to use Bash",
+               "notification_type": "permission_prompt"})
+    seen = [pending_whos(log_file)]
+    send(env, {"hook_event_name": "PostToolUseFailure", "tool_name": "Bash", "error": "denied"})
+    send(env, {"hook_event_name": "Notification", "message": "Claude is waiting for your input"})
+    send(env, {"hook_event_name": "Notification", "message": "Idle", "notification_type": "idle_prompt"})
+    seen.append(pending_whos(log_file))
+    send(env, {"hook_event_name": "Notification", "message": "Pick a color"})
+    send(env, {"hook_event_name": "SessionEnd"})
+    seen.append(pending_whos(log_file))
+    kinds = [kind for kind in log_kinds(log_file) if kind in ("ask", "answered")]
+    expect("notification_asks", (seen, kinds), ([["main"], [], []], ["ask", "answered", "ask", "answered"]), failures)
+    answered = [line.split(" | ")[3] for line in log_file.read_text().splitlines() if " | answered | " in line]
+    expect("failure_and_session_end_answer", answered, ["main", "*"], failures)
+
+
 def check_old_log_without_ask(root, failures):
     """A log from before ask rows still loads, has no pending question, and a hook adds to it."""
     env = make_env(root / "oldlog")
@@ -563,7 +586,7 @@ def main() -> int:
     checks = [check_cases, check_parallel_hooks, check_stop_probe, check_git_fault_once, check_stale,
               check_waiting_for_agents, check_done_with_open_call, check_status_tables,
               check_sort_orders, check_heartbeat, check_ask_rows, check_old_log_without_ask, check_branch_change,
-              check_lock_busy, check_lock_fallbacks, check_atomic_write]
+              check_notification_asks, check_lock_busy, check_lock_fallbacks, check_atomic_write]
     try:
         for check in checks:
             guarded(check, root, failures)

@@ -179,6 +179,12 @@ class InboxViewTest(unittest.TestCase):
         session["needs"] = "Question: Ready to merge?"
         self.assertEqual(sessions_tui.session_questions(session)[-1], "Question: Ready to merge?")
 
+    def test_header_copy_of_ask_cut_on_space_shows_once(self):
+        cut_text = "x" * 98 + " "  # clean() cut the question after a space; read_header strips it.
+        session = make_session("cut", status="waiting for you", needs=f"Notice: main asks: {cut_text}".strip())
+        session["rows"] += [[stamp(60), "ask", "-", "main", cut_text, ""]]
+        self.assertEqual(len(sessions_tui.session_questions(session)), 1)
+
     def test_inbox_old_log_uses_header(self):
         session = make_session("old", status="waiting for you", needs="Notice: main asks: allow Bash? ls")
         session["rows"] += [[stamp(60), "prompt", "-", "you", "List files", ""],
