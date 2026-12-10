@@ -27,7 +27,10 @@ import subprocess
 import sys
 import time
 import traceback
+import re
+import stat
 from collections import Counter
+from dataclasses import dataclass
 from pathlib import Path
 
 STATUS_ORDER = ["waiting for you", "blocked", "working", "stale", "done", "exited"]
@@ -46,6 +49,9 @@ AGENT_TOOLS = ("Agent", "Task", "SendMessage")
 REGISTRY = Path.home() / ".claude" / "agent-sessions-folders.txt"
 HOOK_LOG = Path.home() / ".claude" / "sessions-hook.log"
 HOOK_LOG_LIMIT = 256 * 1024
+HOOK_LOG_REPEAT_ROWS = 20
+TEMP_FILE_MAX_AGE = 3600  # A tmp file of a killed hook that is older than this is removed.
+TEMP_FILE_PATTERN = re.compile(r"^\..+\.(md|log)\.\d+\.tmp$")
 HOOK_LOCK = Path.home() / ".claude" / "sessions-hook.lock"
 LOCK_WAIT = 3.0  # Seconds. A hook that waits longer goes on without the lock: a late row beats a hung tool call.
 LOCK_POLL = 0.05
@@ -89,7 +95,7 @@ def git_branch(project):
         result = subprocess.run(["git", "-C", str(project), "branch", "--show-current"],
                                 capture_output=True, text=True, timeout=GIT_TIMEOUT)
     except (OSError, subprocess.SubprocessError) as error:  # No git, or git timed out.
-        hook_log("git", "", f"{type(error).__name__}: {error}")
+        hook_log_once("git", "", f"{type(error).__name__}: {error}")
         return ""
     return result.stdout.strip()
 
@@ -136,8 +142,27 @@ def handle_hook(event):
     branch = git_branch(project)  # Before the lock: git is slow, and the lock must be held a short time.
     path = session_path(project, branch)
     title = f"{Path(project).resolve().name} / {branch or 'no branch'}"
+    work = read_before_lock(event, project, path, title)
     with hook_lock():
-        record_event(event, project, path, title)
+        record_event(event, work)
+
+
+@dataclass(frozen=True)
+class HookWork:
+    """What a hook event needs from slow reads, so that the lock covers only the writes."""
+    project: str
+    path: Path
+    title: str
+    session_title: str  # The session name from the end of the transcript, or "".
+    old_files: list  # Session files of an earlier branch with this session id.
+
+
+def read_before_lock(event, project, path, title):
+    name = event.get("hook_event_name")
+    session_title = session_name(event.get("transcript_path")) if name in ("UserPromptSubmit", "Stop") else ""
+    look_for_old = not path.exists() or name in PLACEHOLDER_EVENTS  # Else it reads each project file.
+    old_files = placeholder_files(path, event.get("session_id", "")) if look_for_old else []
+    return HookWork(project, path, title, session_title, old_files)
 
 
 def touch_heartbeat(log):
@@ -147,11 +172,11 @@ def touch_heartbeat(log):
         os.utime(log)
 
 
-def record_event(event, project, path, title):
-    if not path.exists() or event.get("hook_event_name") in PLACEHOLDER_EVENTS:  # Else it reads each project file.
-        move_placeholders(path, event.get("session_id", ""), title)
+def record_event(event, work):
+    path, project = work.path, work.project
+    move_placeholders(work)
     if event.get("hook_event_name") in STATUS_EVENTS:
-        update_status(path, event, title)
+        update_status(event, work)
     if path.exists():
         register(path.parent)
         log = path.with_suffix(".log")
@@ -161,6 +186,17 @@ def record_event(event, project, path, title):
             with log.open("a") as file:
                 file.write(text)
         touch_heartbeat(log)
+
+
+def hook_log_once(kind, event_name, text):
+    """Like hook_log, but skip the row if one of the last rows has the same fault, so that a fault
+    that comes with each event does not push the other rows out of the log."""
+    try:
+        tail = HOOK_LOG.read_text().splitlines()[-HOOK_LOG_REPEAT_ROWS:]
+    except OSError:
+        tail = []
+    if not any(row.endswith(f" | {kind} | {event_name} | {' '.join(text.split())}") for row in tail):
+        hook_log(kind, event_name, text)
 
 
 def hook_log(kind, event_name, text):
@@ -223,14 +259,27 @@ def hook_lock(path=HOOK_LOCK):
 def write_atomic(path, text):
     """Write the file so that a reader sees the old text or the new text, never a cut file. The
     temp name starts with a dot and ends with .tmp, so no *.md or *.log pattern finds it."""
-    temp = path.parent / f".{path.name}.{os.getpid()}.tmp"
+    target = Path(os.path.realpath(path))  # A link to the file stays a link.
+    remove_old_temp_files(target.parent)
+    temp = target.parent / f".{target.name}.{os.getpid()}.tmp"
     try:
         temp.write_text(text)
-        os.replace(temp, path)
+        if target.exists():
+            os.chmod(temp, stat.S_IMODE(target.stat().st_mode))
+        os.replace(temp, target)
     except BaseException:
         with contextlib.suppress(OSError):
             temp.unlink()
         raise
+
+
+def remove_old_temp_files(folder):
+    """Remove the tmp files that a killed hook left. Only names that write_atomic makes, and only old ones."""
+    limit = time.time() - TEMP_FILE_MAX_AGE
+    with contextlib.suppress(OSError):
+        for temp in folder.glob(".*.tmp"):
+            if TEMP_FILE_PATTERN.match(temp.name) and temp.stat().st_mtime < limit:
+                temp.unlink()
 
 
 def stop_probe_text(event):
@@ -256,23 +305,22 @@ def run_hook(stream):
 # Session file: the hooks keep the header current. The auditor adds a "## State" section.
 
 
-def update_status(path, event, title):
+def update_status(event, work):
     """Set Status and Needs you from a main session event. Make the file at the first prompt."""
-    name = event["hook_event_name"]
+    name, path = event["hook_event_name"], work.path
     if not path.exists():
         if name != "UserPromptSubmit":
             return
         path.parent.mkdir(parents=True, exist_ok=True)
-        write_atomic(path, f"# {title}\nStatus: working\nGoal: {clean(event.get('prompt', ''))}\nNeeds you: none\n")
+        write_atomic(path, f"# {work.title}\nStatus: working\nGoal: {clean(event.get('prompt', ''))}\nNeeds you: none\n")
     text = path.read_text()
     header, by_auditor = read_header(text), "## State" in text
     status, needs = header.get("status", "").lower(), header.get("needs you", "none")
     changes = {"Session": event.get("session_id", "")}
     if name == "UserPromptSubmit" and not (by_auditor and status == "done"):
         changes.update({"Status": "working", "Needs you": "none"})
-    session_title = session_name(event.get("transcript_path")) if name in ("UserPromptSubmit", "Stop") else ""
-    if session_title:
-        changes["Name"] = clean(session_title)
+    if work.session_title:
+        changes["Name"] = clean(work.session_title)
     if name == "Stop" and needs.startswith(NOTICE):
         changes["Needs you"] = "none"
     if name == "Stop" and status == "working":
@@ -336,24 +384,37 @@ def question(event):
     return ""
 
 
-def move_placeholders(path, session_id, title):
-    """Move the file that the hook made for this session on an earlier branch into this file."""
+def placeholder_files(path, session_id):
+    """Return the session files that the hook made for this session on an earlier branch."""
     if not session_id:
-        return
+        return []
     project = path.name.split("--")[0]
+    found = []
     for old in path.parent.glob(f"{project}--*.md"):
-        text = old.read_text()
-        if old == path or f"Session: {session_id}\n" not in text or "## State" in text:
-            continue
+        try:
+            text = old.read_text()
+        except FileNotFoundError:
+            continue  # Another hook moved it.
+        if old != path and f"Session: {session_id}\n" in text and "## State" not in text:
+            found.append(old)
+    return found
+
+
+def move_placeholders(work):
+    """Move the files that placeholder_files found into the file of this branch."""
+    path = work.path
+    for old in work.old_files:
+        try:
+            text = old.read_text()
+        except FileNotFoundError:
+            continue  # Another hook moved it after the search.
         old_log, log = old.with_suffix(".log"), path.with_suffix(".log")
         if old_log.exists():
             write_atomic(log, old_log.read_text() + (log.read_text() if log.exists() else ""))
             old_log.unlink()
-        if path.exists():
-            old.unlink()
-        else:
-            write_atomic(path, f"# {title}\n" + text.split("\n", 1)[1])
-            old.unlink()
+        if not path.exists():
+            write_atomic(path, f"# {work.title}\n" + text.split("\n", 1)[1])
+        old.unlink()
 
 
 def read_header(text):
@@ -564,6 +625,15 @@ def watch(include_done, seconds):
         print()
 
 
+def last_probe_row():
+    """Return the newest probe row of the hook log, also from the rotated log. Return "" if none."""
+    for log in (HOOK_LOG, HOOK_LOG.with_suffix(".log.1")):
+        probes = [line for line in log.read_text().splitlines() if " | probe | " in line] if log.exists() else []
+        if probes:
+            return probes[-1]
+    return ""
+
+
 def check():
     """Print the facts that show why a session does not appear."""
     project = Path.cwd()
@@ -572,8 +642,8 @@ def check():
     print("Folders that the hooks wrote to:" + ("" if folders else " none. The hooks did not run on this computer."))
     for folder in folders:
         print(f"  {folder}: {len(list(Path(folder).glob('*.md')))} session files")
-    probes = [line for line in HOOK_LOG.read_text().splitlines() if " | probe | " in line] if HOOK_LOG.exists() else []
-    print(f"Stop probe: {probes[-1] if probes else 'none yet'}")  # Remove with the probe in run_hook.
+    probe = last_probe_row()
+    print(f"Stop probe: {probe or 'none yet'}")  # Remove with the probe in run_hook.
     for settings in (project / ".claude" / "settings.json", Path.home() / ".claude" / "settings.json"):
         found = settings.exists() and "sessions.py" in settings.read_text()
         print(f"Hooks in {settings}: {'yes' if found else 'no'}")

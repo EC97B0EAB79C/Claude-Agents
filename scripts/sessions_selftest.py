@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 from pathlib import Path
 from unittest import mock
 
@@ -216,9 +217,23 @@ def check_stop_probe(root, failures):
     log_text = (Path(env["HOME"]) / ".claude" / "sessions-hook.log").read_text()
     rows = hook_log_rows(env, "probe")
     wanted = (2, True, True, False)
-    actual = (len(rows), "last_assistant_message=present len=17" in rows[0],
-              "last_assistant_message=missing" in rows[1], "Secret" in log_text)
+    actual = (len(rows), "last_assistant_message=present len=17" in "".join(rows[:1]),
+              "last_assistant_message=missing" in "".join(rows[1:2]), "Secret" in log_text)
     expect("stop_probe_logged", actual, wanted, failures)
+    rotated = root / "probe" / "rotated" / "sessions-hook.log"
+    rotated.parent.mkdir()
+    rotated.with_suffix(".log.1").write_text("2026-12-10 10:00:00 | probe | Stop | last_assistant_message=empty keys=[]\n")
+    with mock.patch.object(sessions, "HOOK_LOG", rotated):
+        found = sessions.last_probe_row()
+    expect("probe_found_in_rotated_log", "last_assistant_message=empty" in found, True, failures)
+
+
+def check_git_fault_once(root, failures):
+    """With no git, each hook event would log the same fault. The log must hold it once."""
+    env = {**make_env(root / "nogit"), "PATH": "/nonexistent"}
+    for _ in range(3):
+        send(env, PROMPT)
+    expect("git_fault_logged_once", len(hook_log_rows(env, "git")), 1, failures)
 
 
 def age_files(paths, seconds):
@@ -354,30 +369,60 @@ def check_atomic_write(root, failures):
             raised = True
     left = sorted(path.name for path in folder.iterdir())
     expect("atomic_crash_keeps_old_file", (raised, target.read_text(), left), (True, "old\n", [target.name]), failures)
+    link, real = folder / "project--link.md", folder / "real-file.md"
+    real.write_text("one\n")
+    real.chmod(0o640)
+    link.symlink_to(real)
+    sessions.write_atomic(link, "two\n")
+    kept = (link.is_symlink(), real.read_text(), oct(real.stat().st_mode & 0o777))
+    expect("atomic_keeps_symlink_and_mode", kept, (True, "two\n", "0o640"), failures)
+    old_temp, own_temp, other_temp = (folder / name for name in (".project--x.md.1.tmp", ".project--y.md.2.tmp", ".other.tmp"))
+    for temp in (old_temp, own_temp, other_temp):
+        temp.write_text("cut")
+    age_files([old_temp, other_temp], 2 * sessions.TEMP_FILE_MAX_AGE)
+    sessions.write_atomic(target, "new\n")
+    left = sorted(path.name for path in folder.glob(".*.tmp"))
+    expect("old_temp_files_removed", left, sorted([own_temp.name, other_temp.name]), failures)
+    own_temp.unlink()
     (folder / f".{target.name}.999.tmp").write_text("cut")  # What a killed hook leaves.
     found = [path.name for pattern in ("*.md", "*.log", "project--*.md") for path in folder.glob(pattern)]
-    expect("tmp_file_not_matched_by_globs", sorted(set(found)), [target.name], failures)
+    expect("tmp_file_not_matched_by_globs", sorted(set(found)), sorted(path.name for path in folder.glob("*.md")), failures)
 
 
-def main() -> int:
-    root = Path(tempfile.mkdtemp(prefix="sessions-selftest-"))
-    env, failures = make_env(root / "cases"), []
+def check_cases(root, failures):
+    env = make_env(root / "cases")
     session_file = Path(env["SESSIONS_DIR"]) / "project--session.md"
     for case in CASES:
         run_case(case, env, session_file, failures)
     check_bad_json(env, failures)
-    check_parallel_hooks(root, failures)
-    check_stop_probe(root, failures)
-    check_stale(root, failures)
-    check_heartbeat(root, failures)
-    check_branch_change(root, failures)
-    check_lock_busy(root, failures)
-    check_lock_fallbacks(root, failures)
-    check_atomic_write(root, failures)
+
+
+def guarded(check, root, failures):
+    """Run one check. An exception in it is one failed case, and the other checks still run."""
+    try:
+        check(root, failures)
+    except Exception:
+        traceback.print_exc()
+        print(f"FAIL {check.__name__}: raised an exception")
+        failures.append(check.__name__)
+
+
+def main() -> int:
+    root = Path(tempfile.mkdtemp(prefix="sessions-selftest-"))
+    failures, finished = [], False
+    checks = [check_cases, check_parallel_hooks, check_stop_probe, check_git_fault_once, check_stale,
+              check_heartbeat, check_branch_change, check_lock_busy, check_lock_fallbacks, check_atomic_write]
+    try:
+        for check in checks:
+            guarded(check, root, failures)
+        finished = True
+    finally:
+        if failures or not finished:
+            print(f"{len(failures)} failed. Files kept in {root}")
+        else:
+            shutil.rmtree(root)
     if failures:
-        print(f"{len(failures)} failed. Files kept in {root}")
         return 1
-    shutil.rmtree(root)
     print("all ok")
     return 0
 
