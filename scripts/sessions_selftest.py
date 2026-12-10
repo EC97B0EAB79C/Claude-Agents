@@ -4,18 +4,26 @@
 Usage: sessions.py selftest
 The cases share one session, in order, like the events of a real session. Each case sends its
 event to `sessions.py hook` and checks the exit code, stdout, the Status, the Needs you line,
-and the new log rows. The real HOME and the real sessions folder are never used.
+and the new log rows. Then the lock cases check parallel hooks, a held lock, a lock that cannot
+be made, and a write that stops half way. The real HOME and the real sessions folder are never
+used. Set TMPDIR to choose where the temporary folder goes.
 """
 
+import errno
 import json
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
+from unittest import mock
+
+import sessions
 
 SESSIONS_SCRIPT = Path(__file__).with_name("sessions.py")
+PARALLEL_HOOKS = 20
 SESSION_ID = "selftest-session"
 AGENT_CALL = {"hook_event_name": "PreToolUse", "tool_name": "Agent", "tool_use_id": "toolu_aaaaaa1",
               "tool_input": {"subagent_type": "worker", "description": "do the task"}}
@@ -67,14 +75,28 @@ CASES = [
 ]
 
 
-def send(env, event):
-    """Run one hook event, or the raw text if event is a string, and return the finished process."""
+def hook_text(env, event):
+    """Return the stdin text of a hook call: the raw text if event is a string, else the event as JSON."""
     if isinstance(event, str):
-        text = event
-    else:
-        text = json.dumps({"session_id": SESSION_ID, "cwd": env["CLAUDE_PROJECT_DIR"], **event})
-    return subprocess.run([sys.executable, str(SESSIONS_SCRIPT), "hook"], input=text, env=env,
-                          capture_output=True, text=True, timeout=30)
+        return event
+    return json.dumps({"session_id": SESSION_ID, "cwd": env["CLAUDE_PROJECT_DIR"], **event})
+
+
+def send(env, event):
+    """Run one hook event and return the finished process."""
+    return subprocess.run([sys.executable, str(SESSIONS_SCRIPT), "hook"], input=hook_text(env, event),
+                          env=env, capture_output=True, text=True, timeout=30)
+
+
+def launch(env):
+    """Start a hook process that waits for its event on stdin."""
+    return subprocess.Popen([sys.executable, str(SESSIONS_SCRIPT), "hook"], stdin=subprocess.PIPE,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, text=True)
+
+
+def feed(process, env, event):
+    process.stdin.write(hook_text(env, event))
+    process.stdin.close()
 
 
 def expect(name, actual, wanted, failures):
@@ -104,7 +126,7 @@ def log_kinds(log_file):
 def make_env(root):
     """Return the environment of the hook, with HOME, the sessions folder, and the project in root."""
     project = root / "project"
-    project.mkdir()
+    project.mkdir(parents=True)
     env = {**os.environ, "HOME": str(root), "SESSIONS_DIR": str(root / "sessions"),
            "CLAUDE_PROJECT_DIR": str(project)}
     env.pop("VAULT_DIR", None)
@@ -134,13 +156,110 @@ def check_bad_json(env, failures):
     expect("bad_json_exit_zero", (result.returncode, result.stdout, logged), (0, "", True), failures)
 
 
+def hook_log_rows(env, kind):
+    """Return the rows of this kind in the hook log of the temporary HOME."""
+    hook_log = Path(env["HOME"]) / ".claude" / "sessions-hook.log"
+    lines = hook_log.read_text().splitlines() if hook_log.exists() else []
+    return [line for line in lines if f" | {kind} | " in line]
+
+
+def check_parallel_hooks(root, failures):
+    """Start many agent calls at once on one session. A lost update shows as a missing log row, or
+    as a header with a double or a cut line."""
+    env = make_env(root / "parallel")
+    session_file = Path(env["SESSIONS_DIR"]) / "project--session.md"
+    send(env, PROMPT)
+    calls = [{**AGENT_CALL, "tool_use_id": f"toolu_p{number:05d}"} for number in range(PARALLEL_HOOKS)]
+    processes = [launch(env) for _ in calls]
+    time.sleep(1)  # Let each Python start, so that all hooks read their event and run at the same time.
+    for process, call in zip(processes, calls):
+        feed(process, env, call)
+    exits = [process.wait() for process in processes]
+    header = session_file.read_text().splitlines()
+    starts = [row for row in session_file.with_suffix(".log").read_text().splitlines() if " | start | " in row]
+    actual = {"exits": set(exits), "start_rows": len(starts), "ids": len({row.split(" | ")[2] for row in starts}),
+              "status_lines": sum(line.startswith("Status:") for line in header), "title": header[0][:2],
+              "errors": len(hook_log_rows(env, "error")), "lock_rows": len(hook_log_rows(env, "lock"))}
+    wanted = {"exits": {0}, "start_rows": PARALLEL_HOOKS, "ids": PARALLEL_HOOKS, "status_lines": 1,
+              "title": "# ", "errors": 0, "lock_rows": 0}
+    expect("parallel_hooks_keep_rows", actual, wanted, failures)
+    print(f"  {PARALLEL_HOOKS} hooks: {len(starts)} start rows, {actual['status_lines']} Status line")
+
+
+def check_lock_busy(root, failures):
+    """Hold the lock here. The hook must wait about LOCK_WAIT, then go on, and log one lock row."""
+    import fcntl
+    env = make_env(root / "busy")
+    lock_path = Path(env["HOME"]) / ".claude" / "sessions-hook.lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor = os.open(lock_path, os.O_CREAT | os.O_RDWR)
+    fcntl.flock(descriptor, fcntl.LOCK_EX)
+    try:
+        began = time.monotonic()
+        result = send(env, PROMPT)
+        elapsed = time.monotonic() - began
+    finally:
+        os.close(descriptor)
+    on_time = sessions.LOCK_WAIT - 0.2 <= elapsed < sessions.LOCK_WAIT + 2
+    actual = (result.returncode, result.stdout, on_time, len(hook_log_rows(env, "lock")),
+              (Path(env["SESSIONS_DIR"]) / "project--session.md").exists())
+    expect("lock_busy_does_not_hang", actual, (0, "", True, 1, True), failures)
+
+
+def run_unlocked(lock_path, hook_log):
+    """Return what the body of hook_lock did, and the lock rows, with the hook log in a temp file."""
+    ran = []
+    with mock.patch.object(sessions, "HOOK_LOG", hook_log):
+        with sessions.hook_lock(lock_path):
+            ran.append("body")
+    return ran, hook_log.read_text().count(" | lock | ")
+
+
+def check_lock_fallbacks(root, failures):
+    folder = root / "fallback"
+    folder.mkdir()
+    with mock.patch.dict(sys.modules, {"fcntl": None}):  # An import of fcntl fails, like on Windows.
+        actual = run_unlocked(folder / "a.lock", folder / "no-fcntl.log")
+    expect("lock_missing_fcntl_runs_unlocked", actual, (["body"], 1), failures)
+    try:
+        import fcntl
+    except ImportError:
+        return
+    no_locks = OSError(errno.ENOLCK, "No locks available")
+    with mock.patch.object(fcntl, "flock", side_effect=no_locks):
+        actual = run_unlocked(folder / "b.lock", folder / "flock-error.log")
+    expect("lock_flock_error_runs_unlocked", actual, (["body"], 1), failures)
+
+
+def check_atomic_write(root, failures):
+    folder = root / "atomic"
+    folder.mkdir()
+    target = folder / "project--x.md"
+    target.write_text("old\n")
+    with mock.patch.object(sessions.os, "replace", side_effect=OSError("crash before replace")):
+        try:
+            sessions.write_atomic(target, "new\n")
+            raised = False
+        except OSError:
+            raised = True
+    left = sorted(path.name for path in folder.iterdir())
+    expect("atomic_crash_keeps_old_file", (raised, target.read_text(), left), (True, "old\n", [target.name]), failures)
+    (folder / f".{target.name}.999.tmp").write_text("cut")  # What a killed hook leaves.
+    found = [path.name for pattern in ("*.md", "*.log", "project--*.md") for path in folder.glob(pattern)]
+    expect("tmp_file_not_matched_by_globs", sorted(set(found)), [target.name], failures)
+
+
 def main() -> int:
     root = Path(tempfile.mkdtemp(prefix="sessions-selftest-"))
-    env, failures = make_env(root), []
-    session_file = root / "sessions" / "project--session.md"
+    env, failures = make_env(root / "cases"), []
+    session_file = Path(env["SESSIONS_DIR"]) / "project--session.md"
     for case in CASES:
         run_case(case, env, session_file, failures)
     check_bad_json(env, failures)
+    check_parallel_hooks(root, failures)
+    check_lock_busy(root, failures)
+    check_lock_fallbacks(root, failures)
+    check_atomic_write(root, failures)
     if failures:
         print(f"{len(failures)} failed. Files kept in {root}")
         return 1

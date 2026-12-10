@@ -20,6 +20,7 @@ Usage:
   sessions.py selftest           run all hook events against a temporary folder and check the result
 """
 
+import contextlib
 import json
 import os
 import subprocess
@@ -43,6 +44,9 @@ AGENT_TOOLS = ("Agent", "Task", "SendMessage")
 REGISTRY = Path.home() / ".claude" / "agent-sessions-folders.txt"
 HOOK_LOG = Path.home() / ".claude" / "sessions-hook.log"
 HOOK_LOG_LIMIT = 256 * 1024
+HOOK_LOCK = Path.home() / ".claude" / "sessions-hook.lock"
+LOCK_WAIT = 3.0  # Seconds. A hook that waits longer goes on without the lock: a late row beats a hung tool call.
+LOCK_POLL = 0.05
 GIT_TIMEOUT = 3  # A slow or hung git must not hold up each tool call.
 TAIL_BYTES = 1024 * 1024  # Claude Code writes the session name again near the end of the transcript.
 
@@ -127,18 +131,25 @@ def handle_hook(event):
     if event.get("prompt", "").startswith("<task-notification>"):
         return  # Claude Code sends the result of a background agent as a prompt. The user did not write it.
     project = os.environ.get("CLAUDE_PROJECT_DIR") or event.get("cwd", ".")
-    branch = git_branch(project)
+    branch = git_branch(project)  # Before the lock: git is slow, and the lock must be held a short time.
     path = session_path(project, branch)
     title = f"{Path(project).resolve().name} / {branch or 'no branch'}"
+    with hook_lock():
+        record_event(event, project, path, title)
+
+
+def record_event(event, project, path, title):
     move_placeholders(path, event.get("session_id", ""), title)
     if event.get("hook_event_name") in STATUS_EVENTS:
         update_status(path, event, title)
     if path.exists():
         register(path.parent)
         log = path.with_suffix(".log")
-        with log.open("a") as file:
-            for row in log_rows(event, read_log(log), project):
-                file.write(" | ".join([time.strftime(TIME_FORMAT)] + [clean(f) for f in row]) + "\n")
+        rows = log_rows(event, read_log(log), project)
+        text = "".join(" | ".join([time.strftime(TIME_FORMAT)] + [clean(f) for f in row]) + "\n" for row in rows)
+        if text:  # One write, so that rows of parallel hooks do not mix.
+            with log.open("a") as file:
+                file.write(text)
 
 
 def hook_log(kind, event_name, text):
@@ -153,6 +164,62 @@ def hook_log(kind, event_name, text):
             file.write(row + "\n")
     except OSError:
         pass
+
+
+def acquire_lock(path):
+    """Return the file descriptor that holds the lock, or None if the hook must go on without it.
+    A hook that cannot lock must still run, so each fault here is a row in the hook log."""
+    try:
+        import fcntl
+    except ImportError:  # Python on Windows has no fcntl module.
+        hook_log("lock", "", "no fcntl: no lock")
+        return None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        descriptor = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+    except OSError as error:
+        hook_log("lock", "", f"cannot open the lock file: {error}")
+        return None
+    deadline = time.monotonic() + LOCK_WAIT
+    while True:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return descriptor
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                hook_log("lock", "", "busy")
+                break
+            time.sleep(LOCK_POLL)
+        except OSError as error:  # No locks on this file system, for example NFS, SMB, or FUSE.
+            hook_log("lock", "", f"flock failed: {error}")
+            break
+    os.close(descriptor)
+    return None
+
+
+@contextlib.contextmanager
+def hook_lock(path=HOOK_LOCK):
+    """Hold an exclusive lock, so that hooks in parallel do not lose each other's changes. The
+    kernel frees the lock when the process ends, also if it is killed."""
+    descriptor = acquire_lock(path)
+    try:
+        yield
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+
+
+def write_atomic(path, text):
+    """Write the file so that a reader sees the old text or the new text, never a cut file. The
+    temp name starts with a dot and ends with .tmp, so no *.md or *.log pattern finds it."""
+    temp = path.parent / f".{path.name}.{os.getpid()}.tmp"
+    try:
+        temp.write_text(text)
+        os.replace(temp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            temp.unlink()
+        raise
 
 
 def run_hook(stream):
@@ -176,7 +243,7 @@ def update_status(path, event, title):
         if name != "UserPromptSubmit":
             return
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(f"# {title}\nStatus: working\nGoal: {clean(event.get('prompt', ''))}\nNeeds you: none\n")
+        write_atomic(path, f"# {title}\nStatus: working\nGoal: {clean(event.get('prompt', ''))}\nNeeds you: none\n")
     text = path.read_text()
     header, by_auditor = read_header(text), "## State" in text
     status, needs = header.get("status", "").lower(), header.get("needs you", "none")
@@ -260,12 +327,12 @@ def move_placeholders(path, session_id, title):
             continue
         old_log, log = old.with_suffix(".log"), path.with_suffix(".log")
         if old_log.exists():
-            log.write_text(old_log.read_text() + (log.read_text() if log.exists() else ""))
+            write_atomic(log, old_log.read_text() + (log.read_text() if log.exists() else ""))
             old_log.unlink()
         if path.exists():
             old.unlink()
         else:
-            path.write_text(f"# {title}\n" + text.split("\n", 1)[1])
+            write_atomic(path, f"# {title}\n" + text.split("\n", 1)[1])
             old.unlink()
 
 
@@ -293,7 +360,7 @@ def write_header(path, changes):
         lines[index] = f"{key}: {value}"
     text = "\n".join(lines) + "\n"
     if text != path.read_text():
-        path.write_text(text)
+        write_atomic(path, text)
 
 
 def log_rows(event, rows, project):
