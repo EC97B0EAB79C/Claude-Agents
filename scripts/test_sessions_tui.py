@@ -10,12 +10,13 @@ def stamp(seconds_ago):
     return time.strftime(sessions.TIME_FORMAT, time.localtime(time.time() - seconds_ago))
 
 
-def make_session(title, status="working", calls=()):
+def make_session(title, status="working", calls=(), needs="none", waiting_since=0):
     """Return a session with one running call for each (agent, settings, task, seconds ago)."""
     rows = [[stamp(seconds), "start", f"#{title}{number}", f"{agent} ({settings})", task, ""]
             for number, (agent, settings, task, seconds) in enumerate(calls)]
     return {"title": title, "name": title, "goal": "", "status": status, "rows": rows, "path": Path(f"/x/{title}.md"),
-            "text": "", "needs": "none", "updated": time.time()}
+            "text": "", "needs": needs, "updated": time.time(),
+            "header_time": time.time() - waiting_since}
 
 
 def make_app(*every):
@@ -98,6 +99,66 @@ class AgentsViewTest(unittest.TestCase):
         self.assertEqual([item["call"]["agent"] for item in app.agent_items()], ["reviewer"])
         app.handle("g")
         self.assertEqual((app.view, app.query), ("list", ""))
+
+
+LONG_NEEDS = ("Approve the plan? Option A: split the docs in 3 chapters (intro, reference, guide). "
+              "Option B: one long page with a table of contents. Which one do you want?")
+
+
+class InboxViewTest(unittest.TestCase):
+    def waiting(self):
+        return (make_session("newer", status="waiting for you", needs="Pick a name", waiting_since=120),
+                make_session("api-docs", status="waiting for you", needs=LONG_NEEDS, waiting_since=840))
+
+    def test_inbox_oldest_wait_first(self):
+        app = make_app(*self.waiting(), *SESSIONS)
+        titles = [s["title"] for s in sessions_tui.waiting_sessions(app.every)]
+        self.assertEqual(titles, ["api-docs", "newer"])
+        app.handle("n")
+        text = "\n".join(screen_text(app, 120))
+        self.assertLess(text.index("api-docs"), text.index("newer"))
+        self.assertIn("waiting 14m since", text)
+        self.assertIn("2 of 5 sessions needs you, longest wait first", text)
+        self.assertIn("Working sessions: tests, billing-fix, api-docs.", text)
+        app.handle(sessions_tui.curses.KEY_DOWN)
+        app.handle("\n")
+        self.assertEqual((app.view, app.sessions[app.selected]["title"]), ("list", "newer"))
+
+    def test_inbox_wraps_needs_text_40_columns(self):
+        app = make_app(self.waiting()[1], *SESSIONS)
+        app.handle("n")
+        lines = screen_text(app, 40)
+        self.assertTrue(all(len(line) < 40 for line in lines[3:]))  # The meters above are cut by paint.
+        needs = " ".join(line.strip() for line in lines if line.startswith("   ") and "wait" not in line)
+        self.assertIn(LONG_NEEDS, needs)
+        self.assertIn("14m wait", "\n".join(lines))
+
+    def test_inbox_lists_ended_calls(self):
+        session = make_session("api-docs", status="waiting for you", needs="Ok?", calls=[("writer", "sonnet:low", "draft", 300)])
+        session["rows"].append([stamp(60), "end", "#api-docs0", "writer (sonnet:low)", "draft", "ok"])
+        app = make_app(session)
+        app.handle("n")
+        text = "\n".join(screen_text(app, 120))
+        self.assertRegex(text, r"Agents ✓ writer draft 4m")
+
+    def test_inbox_empty(self):
+        app = make_app(*SESSIONS)
+        app.handle("n")
+        text = "\n".join(screen_text(app, 120))
+        self.assertIn("No session waits for you.", text)
+        app.handle("\n")  # Enter with no session does nothing.
+        self.assertEqual(app.view, "inbox")
+        app.handle("n")
+        self.assertEqual(app.view, "list")
+
+    def test_help_lists_new_keys_and_any_key_closes(self):
+        app = make_app(*SESSIONS)
+        app.handle("?")
+        text = "\n".join(screen_text(app, 40))
+        self.assertRegex(text, r"g\s+Running agents")
+        self.assertRegex(text, r"n\s+Waiting inbox")
+        app.handle("x")
+        self.assertFalse(app.help)
 
 
 if __name__ == "__main__":

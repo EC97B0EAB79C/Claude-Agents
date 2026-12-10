@@ -35,11 +35,18 @@ COLORS = {"black": curses.COLOR_BLACK, "red": curses.COLOR_RED, "green": curses.
           "cyan": curses.COLOR_CYAN, "white": curses.COLOR_WHITE}
 SELECTED, COLUMN_HEADER, KEY = "black on_cyan", "black on_green", "black on_cyan"
 LIST_KEYS = [("Enter", "Detail"), ("t", "All/running agents"), ("/", "Search"), ("f", "Filter"), ("s", "Sort"),
-             ("a", "Done/exited"), ("q", "Quit")]
+             ("a", "Done/exited"), ("?", "Keys"), ("q", "Quit")]
 # For a narrow terminal.
 SHORT_LABELS = {"All/running agents": "Agents", "Done/exited": "Done", "Summary/Log": "Log", "Go to session": "Go",
                 "Back to sessions": "Back"}
 DETAIL_KEYS = [("Tab", "Summary/Log"), ("↑↓", "Scroll"), ("q", "Back")]
+INBOX_KEYS = [("Enter", "Go to session"), ("n", "Back"), ("↑↓", "Move"), ("q", "Quit")]
+# The list has keys that the key bar cannot show in 40 columns, so "?" opens this overlay.
+HELP_KEYS = [("↑↓ j k", "Select, or scroll"), ("Enter", "Open detail"), ("t", "All calls or running"),
+             ("Tab", "Summary or Log"), ("g", "Running agents"), ("n", "Waiting inbox"), ("/", "Search"),
+             ("f", "Filter by status"), ("s", "Change order"), ("a", "Show done, exited"), ("?", "This help"),
+             ("Esc q", "Back, or quit")]
+KEY_SYMBOLS = {"Enter": "↵"}  # The keys-only key bar needs 4 columns less with this.
 AGENT_KEYS = [("Enter", "Go to session"), ("g", "Back to sessions"), ("/", "Search"), ("↑↓", "Move"), ("q", "Quit")]
 EFFORT_SHORT = {"medium": "med"}  # The model column has 11 columns: "sonnet:med".
 MIN_MODEL_WIDTH = 36  # Under this width, the agents view drops the model column too.
@@ -259,10 +266,10 @@ def model_times(calls):
 
 def key_labels(keys, width):
     """Return the (key, label) pairs that fit in the width: the full labels, else short labels, else only the keys."""
-    for labels in (keys, [(key, SHORT_LABELS.get(label, label)) for key, label in keys], [(key, "") for key, _ in keys]):
+    for labels in (keys, [(key, SHORT_LABELS.get(label, label)) for key, label in keys], [(KEY_SYMBOLS.get(key, key), "") for key, _ in keys]):
         if sum(len(key) + len(label) + 3 for key, label in labels) <= width - SORT_NOTE_WIDTH:
             return labels
-    return [(key, "") for key, _ in keys]
+    return [(KEY_SYMBOLS.get(key, key), "") for key, _ in keys]
 
 
 def key_bar(app, keys, width):
@@ -276,6 +283,8 @@ def key_bar(app, keys, width):
 def key_notes(app):
     """Return the texts that the key bar shows after the keys: the sort order, the filters, and the search."""
     search = app.query and f'"{app.query}"'
+    if app.view == "inbox":
+        return []
     if app.view == "agents":
         return [search]
     return [f"sort: {app.sort_order}", app.status_filter, search, "with done/exited" if app.show_done else "",
@@ -470,7 +479,88 @@ def agents_view(app, width):
     return top, body, (selected, selected) if items else None, bottom
 
 
+def session_questions(session):
+    """Return the open questions of the session. v1 knows only the Needs you text."""
+    return [needs_you(session)] if needs_you(session) else []
+
+
+def waiting_sessions(sessions_list):
+    """Return the sessions that wait for the user, the longest wait first. The wait starts when the
+    header changed to waiting: the header is rewritten only on change."""
+    waiting = [session for session in sessions_list if session["status"] == "waiting for you"]
+    return sorted(waiting, key=lambda session: session["header_time"])
+
+
+def ended_calls_text(session):
+    """Return the ended calls of the current turn as "✓ writer draft API docs 4m, ..."."""
+    calls = [node for node in turn_nodes(session["rows"]) if node["kind"] == "call" and node["end"]]
+    return ", ".join(f"{call_mark(call)[0]}{call['agent']} {call['task']} {sessions.duration(run_time(call))}"
+                     for call in calls)
+
+
+def inbox_entry(session, selected, width):
+    """Return the lines of one waiting session: badge line, goal, the full needs text, and the ended calls.
+    The narrow card follows the phone mockup: shorter wait text, no Goal label, no heading, no calls."""
+    narrow = width < NARROW_WIDTH
+    indent, wrap_width = (3, width - 6) if narrow else (8, width - 10)
+    pad, waited = " " * indent, sessions.duration(time.time() - session["header_time"])
+    wait_text = f"{waited} wait" if narrow else f"waiting {waited} since {sessions.clock(session['header_time'])[-5:]}"
+    lines = [([badge(session["status"]), (fit(" " + session["title"], 15), "bold"), (wait_text, "")],
+              SELECTED if selected else "")]
+    if session["goal"]:
+        lines.append(([(pad + ("" if narrow else "Goal "), "dim"), (cut(session["goal"], wrap_width), "dim")], ""))
+    for question in session_questions(session):
+        if not narrow:
+            lines.append(([(pad, ""), ("Needs you", "yellow bold")], ""))
+        text_pad = pad if narrow else pad + "  "
+        lines += [([(text_pad + part, "yellow")], "") for part in textwrap.wrap(question, wrap_width)]
+    ended = ended_calls_text(session)
+    if ended and not narrow:
+        lines.append(([(pad + "Agents ", "dim"), (cut(ended, width - indent - 8), "dim")], ""))
+    return lines + [BLANK]
+
+
+def inbox_footer(app, waiting, width):
+    working = [s["title"] for s in app.every if s["status"] == "working"]
+    text = "No session waits for you." if not waiting else "No other session waits." if len(waiting) == 1 else ""
+    text += f" Working sessions: {', '.join(working)}." if working else ""
+    return [([("  " + part, "dim")], "") for part in textwrap.wrap(text.strip(), max(width - 4, 20))]
+
+
+def inbox_view(app, width):
+    """Return the sessions that wait for the user, the longest wait first, with the full needs text."""
+    waiting, narrow = waiting_sessions(app.every), width < NARROW_WIDTH
+    selected = app.inbox_index(waiting)
+    if narrow:
+        heading = [("Inbox", "cyan bold"), (f" {len(waiting)} needs you", "")]
+    else:
+        heading = [("Waiting inbox", "cyan bold"),
+                   (f"  {len(waiting)} of {len(app.every)} sessions needs you, longest wait first", "")]
+    top = header_lines(app, width) + [BLANK, (heading, ""), BLANK]
+    body, focus = [], None
+    for index, session in enumerate(waiting):
+        start = len(body)
+        body += inbox_entry(session, index == selected, width)
+        if index == selected:
+            focus = (start, len(body) - 1)
+    return top, body, focus, inbox_footer(app, waiting, width) + key_bar(app, INBOX_KEYS, width)
+
+
+def help_view(width):
+    """Return the list of all keys."""
+    body = []
+    for key, text in HELP_KEYS:
+        wrapped = textwrap.wrap(text, max(width - 14, 10))
+        body += [([("  " + fit(key if number == 0 else "", 8), KEY if number == 0 else ""), ("  " + part, "")], "")
+                 for number, part in enumerate(wrapped)]
+    return [([("Keys", "cyan bold")], ""), BLANK], body, None, [([("Press any key to close.", "dim")], "")]
+
+
 def build_screen(app, width, height):
+    if app.help:
+        return help_view(width)
+    if app.view == "inbox":
+        return inbox_view(app, width)
     if app.view == "detail" and app.sessions:
         return detail_view(app, width)
     if app.view == "agents":
@@ -500,6 +590,8 @@ class App:
     def __init__(self, load_sessions=sessions.load_sessions):
         self.load_sessions = load_sessions  # Given from outside, so that tests need no session files.
         self.view, self.tab, self.selected, self.first = "list", "summary", 0, 0
+        self.help = False  # The help overlay: it shows over any view and the next key closes it.
+        self.inbox_selected = 0
         self.agent_selected = 0  # The agents view has its own index: its rows are agents, not sessions.
         self.running_only = False
         self.show_done, self.query, self.typing, self.status_filter = False, "", False, None
@@ -526,6 +618,14 @@ class App:
         """Return the selected index in the agent items, kept inside the list when agents end."""
         return min(self.agent_selected, max(len(items) - 1, 0))
 
+    def inbox_index(self, waiting):
+        return min(self.inbox_selected, max(len(waiting) - 1, 0))
+
+    def open_inbox_session(self):
+        waiting = waiting_sessions(self.every)
+        if waiting:
+            self.jump_to(waiting[self.inbox_index(waiting)]["path"])
+
     def jump_to(self, session_path):
         """Show the list with the session selected. If the search, the filter, or a hidden done status
         hides the session, clear them and show the done sessions."""
@@ -541,9 +641,13 @@ class App:
 
     def handle(self, key):
         """Change the state for one key. Return False to quit."""
-        if self.typing:
+        if self.help:
+            self.help = False
+        elif self.typing:
             self.type_search(key)
-        elif key == "q" and self.view == "agents":
+        elif key == "?":
+            self.help = True
+        elif key == "q" and self.view in ("agents", "inbox"):
             return False
         elif key in ("q", "\x1b") and self.view != "list":
             self.show("list")
@@ -555,11 +659,15 @@ class App:
             self.move(STEPS[key])
         elif key in ("\n", "\r", curses.KEY_ENTER) and self.view == "agents":
             self.open_agent()
+        elif key in ("\n", "\r", curses.KEY_ENTER) and self.view == "inbox":
+            self.open_inbox_session()
         elif key in ("\n", "\r", curses.KEY_ENTER) and self.sessions and self.view != "detail":
             self.show("detail")
-        elif key == "g" and self.view != "detail":
+        elif key == "g" and self.view in ("list", "agents"):
             self.show("list" if self.view == "agents" else "agents")
-        elif self.view != "list" and key in ("t", "f", "a", "s") or self.view == "detail" and key == "/":
+        elif key == "n" and self.view != "detail":
+            self.show("list" if self.view == "inbox" else "inbox")
+        elif self.view != "list" and key in ("t", "f", "a", "s") or self.view in ("detail", "inbox") and key == "/":
             pass  # A reload would change the list under the detail, and these keys do not act on the agents.
         elif key == "t":
             self.running_only = not self.running_only
@@ -588,6 +696,9 @@ class App:
     def move(self, step):
         if self.view == "detail":
             self.first = max(self.first + step, 0)
+        elif self.view == "inbox":
+            waiting = waiting_sessions(self.every)
+            self.inbox_selected = max(0, min(self.inbox_index(waiting) + step, len(waiting) - 1))
         elif self.view == "agents":
             items = self.agent_items()
             self.agent_selected = max(0, min(self.agent_index(items) + step, len(items) - 1))
