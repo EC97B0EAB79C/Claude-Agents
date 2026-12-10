@@ -6,12 +6,19 @@ finds the transcript file of a call under ~/.claude/projects.
 """
 
 import json
+import re
 import time
+from datetime import datetime
 from pathlib import Path
 
 import sessions
 
 MODEL_NAMES = ("haiku", "sonnet", "opus", "fable")
+TOOL_TAIL_BYTES = 64 * 1024  # Covers the last tool call of 1418 of 1424 real transcripts.
+TOOL_ARGUMENT_WIDTH = 60
+TOOL_ARGUMENT_KEYS = ("command", "file_path", "pattern", "path", "url", "description", "skill", "subagent_type")
+# Words that look like a secret: a known key prefix, name=value with a secret name, or a long unbroken token.
+SECRET_WORD = re.compile(r"^(sk-|ghp_|gho_|xox|AKIA|Bearer$)|(token|secret|passw|key|auth)\w*=|^[A-Za-z0-9+_-]{24,}$", re.I)
 QUIET_AFTER = 5 * 60  # A running agent whose transcript did not change for this long counts as stuck.
 
 
@@ -166,3 +173,85 @@ def read_metas(folder):
         if isinstance(tool_use_id, str) and transcript.is_file():
             found[tool_use_id] = transcript
     return found
+
+
+def tool_argument(tool_input):
+    """Return a short, safe text for the input of a tool call, or "" if it has none. The text is only shown."""
+    if not isinstance(tool_input, dict):
+        return ""
+    value = next((tool_input[key] for key in TOOL_ARGUMENT_KEYS if isinstance(tool_input.get(key), str)
+                  and tool_input[key].strip()), "")
+    words = ["…" if SECRET_WORD.search(word) else word for word in value.split()]
+    return sessions.clean(" ".join(words))[:TOOL_ARGUMENT_WIDTH]
+
+
+def read_tail_lines(path, tail_bytes):
+    """Return the complete lines of the last tail_bytes of the file."""
+    with path.open("rb") as handle:
+        size = handle.seek(0, 2)
+        handle.seek(max(size - tail_bytes, 0))
+        lines = handle.read().split(b"\n")
+    return lines[1:] if size > tail_bytes else lines  # The first line is partial when the read started late.
+
+
+def record_time(record, fallback):
+    """Return the epoch seconds of the timestamp of a record, or fallback."""
+    try:
+        return datetime.fromisoformat(record["timestamp"]).timestamp()
+    except (KeyError, TypeError, ValueError):
+        return fallback
+
+
+def unmatched_tool(path, tail_bytes):
+    """Return (name, argument, start time) of the last tool_use without a tool_result in the tail of the
+    transcript, or None. Records of another type than assistant and user hold copies, so they are skipped."""
+    started, answered = [], set()
+    for line in read_tail_lines(path, tail_bytes):
+        try:
+            record = json.loads(line)
+            content = record["message"]["content"]
+            kind = record["type"]
+        except (ValueError, KeyError, TypeError):
+            continue
+        if kind not in ("assistant", "user") or not isinstance(content, list):
+            continue
+        for item in (item for item in content if isinstance(item, dict)):
+            if kind == "assistant" and item.get("type") == "tool_use" and isinstance(item.get("name"), str):
+                started.append((item.get("id"), item["name"], tool_argument(item.get("input")),
+                                record_time(record, path.stat().st_mtime)))
+            elif kind == "user" and item.get("type") == "tool_result":
+                answered.add(item.get("tool_use_id"))
+    pending = [tool for tool in started if tool[0] not in answered]
+    return pending[-1][1:] if pending else None
+
+
+def current_tool(path, now, tail_bytes=TOOL_TAIL_BYTES):
+    """Return (tool name, argument, seconds since it started) of the tool that the agent has probably
+    called and not yet finished, or None. A guess from the last tool call without result. It never raises."""
+    try:
+        found = unmatched_tool(path, tail_bytes) if path else None
+    except (OSError, ValueError):
+        return None
+    return (found[0], found[1], max(now - found[2], 0)) if found else None
+
+
+class ToolCache:
+    """Remember the current tool of each transcript until its size or time changes, so that a refresh every
+    2 seconds reads a file only when the agent wrote to it."""
+
+    def __init__(self):
+        self.found = {}  # path -> ((size, mtime), (name, argument, start time) or None)
+
+    def current_tool(self, path, now):
+        try:
+            stat = path.stat() if path else None
+        except OSError:
+            return None
+        if stat is None:
+            return None
+        stamp = (stat.st_size, stat.st_mtime)
+        if path not in self.found or self.found[path][0] != stamp:
+            tool = current_tool(path, now)
+            self.found[path] = (stamp, tool and (tool[0], tool[1], now - tool[2]))
+        tool = self.found[path][1]
+        return (tool[0], tool[1], max(now - tool[2], 0)) if tool else None

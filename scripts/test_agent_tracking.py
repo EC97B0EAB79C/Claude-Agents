@@ -3,6 +3,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import agent_tracking
 import seen_state
@@ -84,6 +85,70 @@ class ReadSessionTest(unittest.TestCase):
             session = sessions.read_session(path)
             self.assertEqual(session["session_id"], "")
             self.assertEqual(session["header_time"], path.stat().st_mtime)
+
+
+def tool_record(kind, tool_id, name="Edit", tool_input=None, seconds_ago=5):
+    moment = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(time.time() - seconds_ago)) + "Z"
+    if kind == "assistant":
+        item = {"type": "tool_use", "id": tool_id, "name": name, "input": tool_input or {}}
+    else:
+        item = {"type": "tool_result", "tool_use_id": tool_id}
+    return json.dumps({"type": kind, "timestamp": moment, "message": {"content": [item]}})
+
+
+class CurrentToolTest(unittest.TestCase):
+    def transcript(self, *lines):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = Path(folder.name) / "agent-a1.jsonl"
+        path.write_text("\n".join(lines) + "\n")
+        return path
+
+    def test_current_tool_unmatched_last(self):
+        path = self.transcript(tool_record("assistant", "t1", "Read", {"file_path": "a.kt"}),
+                               tool_record("user", "t1"),
+                               tool_record("assistant", "t2", "Edit", {"file_path": "src/B.kt"}, seconds_ago=4))
+        name, argument, age = agent_tracking.current_tool(path, time.time())
+        self.assertEqual((name, argument), ("Edit", "src/B.kt"))
+        self.assertAlmostEqual(age, 4, delta=2)
+
+    def test_current_tool_all_matched_none(self):
+        path = self.transcript(tool_record("assistant", "t1"), tool_record("user", "t1"))
+        self.assertIsNone(agent_tracking.current_tool(path, time.time()))
+
+    def test_current_tool_partial_first_line(self):
+        first = tool_record("assistant", "t1", "Bash", {"command": "x" * 500})
+        path = self.transcript(first, tool_record("assistant", "t2", "Grep", {"pattern": "todo"}))
+        self.assertEqual(agent_tracking.current_tool(path, time.time(), tail_bytes=300)[:2], ("Grep", "todo"))
+
+    def test_current_tool_bad_json_none(self):
+        path = self.transcript("{not json", "[1, 2]", '{"type": "assistant", "message": 5}')
+        self.assertIsNone(agent_tracking.current_tool(path, time.time()))
+
+    def test_current_tool_missing_file_none(self):
+        self.assertIsNone(agent_tracking.current_tool(Path("/no/such/agent.jsonl"), time.time()))
+        self.assertIsNone(agent_tracking.current_tool(None, time.time()))
+
+    def test_copies_in_other_record_types_are_skipped(self):
+        path = self.transcript(tool_record("api-request-blob", "t1"), tool_record("assistant", "t1", "Edit"))
+        self.assertEqual(agent_tracking.current_tool(path, time.time())[0], "Edit")
+
+    def test_argument_is_cut_and_hides_secrets(self):
+        command = "curl -H token=abc123 sk-abcdefghijklmnop https://example.org " + "word " * 40
+        argument = agent_tracking.tool_argument({"command": command})
+        self.assertLessEqual(len(argument), agent_tracking.TOOL_ARGUMENT_WIDTH)
+        self.assertNotIn("abc123", argument)
+        self.assertNotIn("sk-abc", argument)
+        self.assertTrue(argument.startswith("curl -H … … https://example.org"))
+
+    def test_cache_reads_a_file_again_only_when_it_changes(self):
+        path = self.transcript(tool_record("assistant", "t1", "Edit", {"file_path": "a.kt"}))
+        cache = agent_tracking.ToolCache()
+        self.assertEqual(cache.current_tool(path, time.time())[:2], ("Edit", "a.kt"))
+        with mock.patch.object(agent_tracking, "unmatched_tool", side_effect=AssertionError):
+            self.assertEqual(cache.current_tool(path, time.time())[:2], ("Edit", "a.kt"))
+        path.write_text(path.read_text() + tool_record("user", "t1") + "\n")
+        self.assertIsNone(cache.current_tool(path, time.time()))
 
 
 if __name__ == "__main__":

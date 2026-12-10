@@ -16,7 +16,7 @@ from collections import Counter
 from pathlib import Path
 
 import sessions
-from agent_tracking import (QUIET_AFTER, TranscriptFinder, agent_calls, caller_of, is_running, is_stuck, quiet_times,
+from agent_tracking import (QUIET_AFTER, ToolCache, TranscriptFinder, agent_calls, caller_of, is_running, is_stuck, quiet_times,
                             run_time, running_agents, skill_loads)
 from seen_state import SEEN_FILE, SeenState
 
@@ -52,7 +52,8 @@ HELP_KEYS = [("↑↓ j k", "Select, or scroll"), ("Enter", "Open detail, and ma
              ("Tab", "Summary or Log"), ("g", "Running agents"), ("n", "Waiting inbox"), ("/", "Search"),
              ("f", "Filter by status"), ("s", "Change order"), ("a", "Show done, exited"), ("?", "This help"),
              ("Esc q", "Back, or quit"),
-            ("▶!", f"Marks an agent whose transcript file did not change for {QUIET_AFTER // 60} min (shows quiet 7m)")]
+            ("▶!", f"Marks an agent whose transcript file did not change for {QUIET_AFTER // 60} min (shows quiet 7m)"),
+            ("⚙", "Tool in use: a guess from the last tool call without result, under the running agents of the selected session")]
 KEY_SYMBOLS = {"Enter": "↵"}  # The keys-only key bar needs 4 columns less with this.
 AGENT_KEYS = [("Enter", "Go to session"), ("g", "Back to sessions"), ("/", "Search"), ("↑↓", "Move"), ("q", "Quit")]
 EFFORT_SHORT = {"medium": "med"}  # The model column has 11 columns: "sonnet:med".
@@ -341,10 +342,10 @@ def wide_list(app, width, height):
                   (fit(sessions.label(session), goal_width), ""), (" ", ""), now_segment(session, 30, app.quiet_of(session)),
                   (sessions.clock(session["updated"])[:5].rjust(6), "dim")], row_style)]
     head = f"{'':9}{fit(' SESSION', 24)}{fit('NAME', goal_width)}{fit(' NOW', 31)}   UPD"
-    body, focus = list_body(app, row)
+    body, focus = list_body(app, row, width)
     panel = panel_lines(app.sessions[app.selected], width) if app.sessions and height >= PANEL_MIN_HEIGHT else []
     top = header_lines(app, width) + [BLANK, ([(head, "")], COLUMN_HEADER)]
-    return top, body, focus, panel + new_note(app, width) + tier_note(app, width) + key_bar(app, LIST_KEYS, width)
+    return top, body, focus, panel + new_note(app, width) + tier_note(app, width) + tool_note(app, width) + key_bar(app, LIST_KEYS, width)
 
 
 def new_note(app, width):
@@ -373,29 +374,51 @@ def narrow_list(app, width):
                   ("  " + sessions.clock(session["updated"]), "dim")], row_style),
                 ([("     " + sessions.label(session), "")], row_style),
                 ([("     ", ""), now_segment(session, width - 6, app.quiet_of(session))], row_style)]
-    body, focus = list_body(app, card)
-    return header_lines(app, width) + [BLANK], body, focus, tier_note(app, width) + key_bar(app, LIST_KEYS, width)
+    body, focus = list_body(app, card, width)
+    return header_lines(app, width) + [BLANK], body, focus, tier_note(app, width) + tool_note(app, width) + key_bar(app, LIST_KEYS, width)
 
 
-def list_body(app, session_lines):
+def list_body(app, session_lines, width):
     """Return the lines of each session, each followed by its agent tree, and the range of the selected
     session and its tree."""
     body, focus = [], None
     for index, session in enumerate(app.sessions):
         start = len(body)
         body += session_lines(session, SELECTED if index == app.selected else "")
-        body += tree_lines(session, app.running_only, app.seen_time(session), app.quiet_of(session))
+        tools = app.tools_of(session) if index == app.selected else {}
+        body += tree_lines(session, app.running_only, app.seen_time(session), app.quiet_of(session), tools, width)
         if index == app.selected:
             focus = (start, len(body) - 1)
     return body or empty_lines(app), focus
 
 
-def tree_lines(session, running_only, seen_time, quiet):
-    """Return one line for each agent call and skill load since the last prompt.
-    quiet is {call id: quiet seconds} of the session."""
-    tree = call_tree(turn_nodes(session["rows"]), running_only)
-    return [([new_mark(node_is_new(node, seen_time)), node_badge(node), (" " + prefix, "dim")]
-             + node_segments(node, quiet.get(node.get("id"))), "") for prefix, node in tree]
+def tree_lines(session, running_only, seen_time, quiet, tools, width):
+    """Return one line for each agent call and skill load since the last prompt, and a tool line under each
+    running call that has a tool in tools. quiet is {call id: quiet seconds} and tools is
+    {call id: (tool name, argument, seconds)} of the session."""
+    lines = []
+    for prefix, node in call_tree(turn_nodes(session["rows"]), running_only):
+        lines.append(([new_mark(node_is_new(node, seen_time)), node_badge(node), (" " + prefix, "dim")]
+                      + node_segments(node, quiet.get(node.get("id"))), ""))
+        if node.get("id") in tools and is_running(node):
+            lines.append(tool_line(prefix, tools[node["id"]], width))
+    return lines
+
+
+def tool_line(prefix, tool, width):
+    """Return the dim line of the tool in use. It keeps the tree line of the prefix and starts under the agent name."""
+    name, argument, seconds = tool
+    tree = prefix[:-3] + ("   " if prefix.endswith("└─ ") else "│  ")
+    text = f"⚙ {name}{': ' + argument if argument else ''}  {sessions.duration(seconds)}"
+    return ([(" " * 9, ""), (" " + tree + "  ", "dim"), (cut(text, max(width - len(tree) - 12, 10)), "dim")], "")
+
+
+def tool_note(app, width):
+    """Return the note that explains the ⚙ line, only while the list shows one."""
+    if not app.shows_tools():
+        return []
+    text = "⚙ tool in use (a guess from the last tool call without result), selected session only"
+    return [([(text if width >= NARROW_WIDTH else "⚙ tool in use (a guess)", "dim")], "")]
 
 
 def panel_lines(session, width):
@@ -655,6 +678,7 @@ class App:
         # and do not look at the real transcripts.
         self.load_sessions = load_sessions
         self.finder = finder or TranscriptFinder(PROJECTS_ROOT)
+        self.tool_cache = ToolCache()
         self.quiet = {}  # session path -> {call id: seconds since its transcript changed}; see reload
         self.seen = seen or SeenState(SEEN_FILE, time.time())
         self.view, self.tab, self.selected, self.first = "list", "summary", 0, 0
@@ -681,6 +705,19 @@ class App:
 
     def quiet_of(self, session):
         return self.quiet.get(session["path"], {})
+
+    def tools_of(self, session):
+        """Return {call id: (tool name, argument, seconds)} for the running calls of the session. It reads
+        the transcripts of this session only, and a file again only when its size or time changed."""
+        now, found = time.time(), {}
+        for call in (call for call in agent_calls(session["rows"]) if is_running(call)):
+            path = self.finder.transcript(session.get("session_id", ""), call)
+            tool = self.tool_cache.current_tool(path, now)
+            found.update({call["id"]: tool} if tool else {})
+        return found
+
+    def shows_tools(self):
+        return self.view == "list" and bool(self.sessions) and bool(self.tools_of(self.sessions[self.selected]))
 
     def stuck_count(self):
         return sum(is_stuck(seconds) for calls in self.quiet.values() for seconds in calls.values())

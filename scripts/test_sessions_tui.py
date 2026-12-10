@@ -1,3 +1,4 @@
+import json
 import os
 import tempfile
 import time
@@ -311,6 +312,35 @@ class MarksTest(unittest.TestCase):
         app = make_app(*SESSIONS)
         app.handle("?")
         self.assertRegex("\n".join(screen_text(app, 40)), r"m\s+Mark all seen")
+
+
+class ToolLineTest(unittest.TestCase):
+    def tool_app(self):
+        record = lambda kind, tool_id: json.dumps({"type": kind, "timestamp": "2026-01-01T00:00:00Z", "message": {"content": [
+            {"type": "tool_use", "id": tool_id, "name": "Edit", "input": {"file_path": "src/InvoiceCalculator.kt"}}
+            if kind == "assistant" else {"type": "tool_result", "tool_use_id": tool_id}]}})
+        path = Path(TEMP_DIR.name) / f"agent-{time.time_ns()}.jsonl"
+        path.write_text(record("assistant", "t1") + "\n")
+        first = make_session("tests", calls=[("tester", "sonnet:medium", "run tests", 600)])
+        other = make_session("other", calls=[("worker", "haiku:low", "fix", 600)])
+        return make_app(first, other, files={"#tests0": path, "#other0": path})
+
+    def test_tool_line_only_selected_session(self):
+        app = self.tool_app()
+        for width in (120, 40):
+            lines = [line for line in screen_text(app, width) if "⚙ Edit" in line]
+            self.assertEqual(len(lines), 1)
+            self.assertIn("⚙ Edit: src/Invoice", lines[0])
+        app.selected = 1
+        text = "\n".join(screen_text(app, 120))
+        self.assertEqual(text.count("⚙ Edit"), 1)
+
+    def test_tool_note_and_help(self):
+        app = self.tool_app()
+        self.assertIn("a guess from the last tool call without result", "\n".join(screen_text(app, 120)))
+        self.assertNotIn("⚙", "\n".join(screen_text(make_app(SESSIONS[0]), 120)))
+        app.help = True
+        self.assertIn("⚙", "\n".join(screen_text(app, 40)))
 
 
 if __name__ == "__main__":
