@@ -21,11 +21,12 @@ NARROW_WIDTH = 100
 PANEL_MIN_HEIGHT = 20  # Under this height, the panel would push the key bar and the search prompt out.
 # The order must match sessions.STATUS_ORDER: the meters use it.
 STATUS_LOOK = {"waiting for you": ("WAIT", "yellow"), "blocked": ("BLOCK", "red"),
-               "working": ("WORK", "green"), "done": ("DONE", "white"), "exited": ("EXIT", "white")}
+               "working": ("WORK", "green"), "stale": ("STALE", "magenta"), "done": ("DONE", "white"),
+               "exited": ("EXIT", "white")}
 MODEL_COLORS = {"haiku": "cyan", "sonnet": "blue", "opus": "magenta", "fable": "green"}
 MAX_MODELS = 3  # The Models meter adds the agent time of the other models as "other".
 EVENT_COLORS = {"prompt": "yellow", "start": "green", "resume": "cyan", "end": "white"}
-FILTERS = [None, "waiting for you", "blocked", "working", "done", "exited"]
+FILTERS = [None, "waiting for you", "blocked", "working", "stale", "done", "exited"]
 COLORS = {"black": curses.COLOR_BLACK, "red": curses.COLOR_RED, "green": curses.COLOR_GREEN,
           "yellow": curses.COLOR_YELLOW, "blue": curses.COLOR_BLUE, "magenta": curses.COLOR_MAGENTA,
           "cyan": curses.COLOR_CYAN, "white": curses.COLOR_WHITE}

@@ -221,6 +221,51 @@ def check_stop_probe(root, failures):
     expect("stop_probe_logged", actual, wanted, failures)
 
 
+def age_files(paths, seconds):
+    """Set the mtime of the files to this many seconds ago."""
+    then = time.time() - seconds
+    for path in paths:
+        os.utime(path, (then, then))
+
+
+def check_stale(root, failures):
+    env = make_env(root / "stale")
+    session_file = Path(env["SESSIONS_DIR"]) / "project--session.md"
+    log_file = session_file.with_suffix(".log")
+    both, old = (session_file, log_file), sessions.STALE_AFTER + 60
+    send(env, PROMPT)
+    age_files(both, old)
+    status_line = header_value(session_file, "Status")
+    seen = [sessions.read_session(session_file)["status"], status_line]
+    expect("stale_after_idle", seen, ["stale", "working"], failures)  # The file keeps "working".
+    age_files([session_file], old)
+    log_file.unlink()  # An old session without a log: the session file gives the time.
+    expect("stale_without_log", sessions.read_session(session_file)["status"], "stale", failures)
+    send(env, {**AGENT_CALL})
+    age_files(both, old)
+    expect("running_call_not_stale", sessions.read_session(session_file)["status"], "working", failures)
+    send(env, {"hook_event_name": "Stop", "last_assistant_message": "Done."})
+    age_files(both, old)
+    expect("done_not_stale", sessions.read_session(session_file)["status"], "done", failures)
+    session_file.write_text(session_file.read_text().replace("Status: done", "Status: working") + "\n## State\n")
+    age_files(both, old)
+    expect("auditor_not_stale", sessions.read_session(session_file)["status"], "working", failures)
+
+
+def check_heartbeat(root, failures):
+    """A hook event with no log row moves the mtime of the log, and not the mtime of the session file."""
+    env = make_env(root / "heartbeat")
+    session_file = Path(env["SESSIONS_DIR"]) / "project--session.md"
+    log_file = session_file.with_suffix(".log")
+    send(env, PROMPT)
+    age_files((session_file, log_file), sessions.STALE_AFTER + 60)
+    session_mtime = session_file.stat().st_mtime
+    send(env, {"hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_response": {}})
+    actual = (time.time() - log_file.stat().st_mtime < 60, session_file.stat().st_mtime == session_mtime,
+              sessions.read_session(session_file)["status"])
+    expect("heartbeat_touches_log", actual, (True, True, "working"), failures)
+
+
 def check_lock_busy(root, failures):
     """Hold the lock here. The hook must wait about LOCK_WAIT, then go on, and log one lock row."""
     import fcntl
@@ -293,6 +338,8 @@ def main() -> int:
     check_bad_json(env, failures)
     check_parallel_hooks(root, failures)
     check_stop_probe(root, failures)
+    check_stale(root, failures)
+    check_heartbeat(root, failures)
     check_lock_busy(root, failures)
     check_lock_fallbacks(root, failures)
     check_atomic_write(root, failures)

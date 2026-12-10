@@ -30,9 +30,10 @@ import traceback
 from collections import Counter
 from pathlib import Path
 
-STATUS_ORDER = ["waiting for you", "blocked", "working", "done", "exited"]
-STATUS_COLORS = {"waiting for you": "33", "blocked": "31", "working": "32", "done": "90", "exited": "90"}
-IDLE_WARNING = 30 * 60  # A working session with no change for this long can be stopped.
+STATUS_ORDER = ["waiting for you", "blocked", "working", "stale", "done", "exited"]
+STATUS_COLORS = {"waiting for you": "33", "blocked": "31", "working": "32", "stale": "35", "done": "90",
+                 "exited": "90"}
+STALE_AFTER = 30 * 60  # A working session with no hook event for this long may be closed. Only the display shows it.
 OPEN_LIMIT = 2 * 3600  # A call with no end after this long is not shown as running.
 MAX_DONE = 5  # The view lists at most this many finished calls of the last turn.
 CLOSED_STATUSES = ("done", "exited")  # Hidden in the view, unless --all.
@@ -138,6 +139,13 @@ def handle_hook(event):
         record_event(event, project, path, title)
 
 
+def touch_heartbeat(log):
+    """Move the mtime of the log, so that a working session with no row still shows a recent event.
+    Not the session file: Obsidian would load the note again."""
+    with contextlib.suppress(OSError):
+        os.utime(log)
+
+
 def record_event(event, project, path, title):
     move_placeholders(path, event.get("session_id", ""), title)
     if event.get("hook_event_name") in STATUS_EVENTS:
@@ -150,6 +158,7 @@ def record_event(event, project, path, title):
         if text:  # One write, so that rows of parallel hooks do not mix.
             with log.open("a") as file:
                 file.write(text)
+        touch_heartbeat(log)
 
 
 def hook_log(kind, event_name, text):
@@ -568,20 +577,32 @@ def check():
         print(f"Hooks in {settings}: {'yes' if found else 'no'}")
 
 
+def shown_status(status, updated, now):
+    """Return "stale" for a working session with no hook event for STALE_AFTER, else the status.
+    The file keeps "working": the next prompt sets it again."""
+    return "stale" if status == "working" and now - updated > STALE_AFTER else status
+
+
 def read_session(path):
     text = path.read_text()
     lines, header = text.splitlines(), read_header(text)
     log = path.with_suffix(".log")
+    rows = read_log(log)
+    updated = max(p.stat().st_mtime for p in (path, log) if p.exists())
+    status = header.get("status", "unknown").lower()
+    now = time.time()
+    if "## State" not in text and not [row for row in open_calls(rows) if now - row_time(row) < OPEN_LIMIT]:
+        status = shown_status(status, updated, now)  # An auditor session and a running call keep "working".
     return {
         "path": path,
         "text": text,
         "title": lines[0].lstrip("# ") if lines else path.stem,
-        "status": header.get("status", "unknown").lower(),
+        "status": status,
         "goal": header.get("goal", ""),
         "name": header.get("name", ""),
         "needs": header.get("needs you", "none"),
-        "rows": read_log(log),
-        "updated": max(p.stat().st_mtime for p in (path, log) if p.exists()),
+        "rows": rows,
+        "updated": updated,
     }
 
 
@@ -600,9 +621,9 @@ def session_lines(session):
         took = duration(time.time() - row_time(row))
         lines.append(f"  {heading:<10} {row[3].split(' @')[0]} {row[4]}{caller}, {took}")
     lines += done_lines(rows)
-    idle = time.time() - session["updated"]
-    if status == "working" and not running and idle > IDLE_WARNING:
-        lines.append(f"  {'Note':<10} no change for {duration(idle)}. Is the session still open?")
+    if status == "stale":
+        quiet = duration(time.time() - session["updated"])
+        lines.append(f"  {'Note':<10} no hook event for {quiet}. The session may be closed.")
     return lines
 
 
