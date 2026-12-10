@@ -34,8 +34,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 STATUS_ORDER = ["waiting for you", "blocked", "working", "stale", "done", "exited"]
-STATUS_COLORS = {"waiting for you": "33", "blocked": "31", "working": "32", "stale": "35", "done": "90",
+STATUS_COLORS = {"waiting for you": "33", "blocked": "31", "working": "32", "stale": "35", "done": "36",
                  "exited": "90"}
+STATUS_MARKS = {"done": "✓ ", "exited": "✕ "}  # Without color, a finished task and a closed session still differ.
 STALE_AFTER = 30 * 60  # A working session with no hook event for this long may be closed. Only the display shows it.
 OPEN_LIMIT = 2 * 3600  # A call with no end after this long is not shown as running.
 MAX_DONE = 5  # The view lists at most this many finished calls of the last turn.
@@ -698,7 +699,7 @@ def read_session(path):
 
 def session_lines(session):
     status, rows = session["status"], session["rows"]
-    lines = [f"{session['title']:<36} {paint(f'{status.upper():<16}', status)} updated {clock(session['updated'])}",
+    lines = [f"{session['title']:<36} {paint(shown_text(status), status)} updated {clock(session['updated'])}",
              f"  {'Name' if session['name'] else 'Goal':<10} {label(session)}"]
     if session["needs"].lower() != "none":
         lines.append(f"  {'Needs you':<10} {session['needs']}")
@@ -768,6 +769,11 @@ def duration(seconds):
 def clock(timestamp):
     today = time.strftime("%Y%m%d") == time.strftime("%Y%m%d", time.localtime(timestamp))
     return time.strftime("%H:%M" if today else "%m-%d %H:%M", time.localtime(timestamp))
+
+
+def shown_text(status):
+    """Return the status word for the view, with its mark if it has one, padded to the column width."""
+    return f"{STATUS_MARKS.get(status, '')}{status.upper()}".ljust(16)
 
 
 def paint(text, status):

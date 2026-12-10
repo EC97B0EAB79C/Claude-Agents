@@ -340,6 +340,24 @@ def check_done_with_open_call(root, failures):
     expect("old_done_with_open_call_shows_working", shown, wanted, failures)
 
 
+def check_status_tables(root, failures):
+    """The status tables of both views list the same statuses, and DONE does not look like EXIT."""
+    try:
+        import sessions_tui
+    except ImportError:  # Python on Windows has no curses module.
+        print("skip status_tables_in_sync: no curses module")
+        return
+    order = sessions.STATUS_ORDER
+    in_sync = (list(sessions_tui.STATUS_LOOK) == order, list(sessions.STATUS_COLORS) == order,
+               sessions_tui.FILTERS[1:] == order)
+    expect("status_tables_in_sync", in_sync, (True, True, True), failures)
+    badges = {status: sessions_tui.badge(status) for status in order}
+    widths = {len(text) for text, _ in badges.values()}
+    plain = {status: sessions.shown_text(status) for status in ("done", "exited")}
+    actual = (badges["done"] != badges["exited"], plain["done"] != plain["exited"], len(widths))
+    expect("done_and_exit_look_different", actual, (True, True, 1), failures)
+
+
 def check_heartbeat(root, failures):
     """A hook event with no log row moves the mtime of the log, and not the mtime of the session file."""
     env = make_env(root / "heartbeat")
@@ -454,7 +472,8 @@ def main() -> int:
     root = Path(tempfile.mkdtemp(prefix="sessions-selftest-"))
     failures, finished = [], False
     checks = [check_cases, check_parallel_hooks, check_stop_probe, check_git_fault_once, check_stale,
-              check_waiting_for_agents, check_done_with_open_call, check_heartbeat, check_branch_change, check_lock_busy, check_lock_fallbacks, check_atomic_write]
+              check_waiting_for_agents, check_done_with_open_call, check_status_tables,
+              check_heartbeat, check_branch_change, check_lock_busy, check_lock_fallbacks, check_atomic_write]
     try:
         for check in checks:
             guarded(check, root, failures)

@@ -21,8 +21,9 @@ NARROW_WIDTH = 100
 PANEL_MIN_HEIGHT = 20  # Under this height, the panel would push the key bar and the search prompt out.
 # The order must match sessions.STATUS_ORDER: the meters use it.
 STATUS_LOOK = {"waiting for you": ("WAIT", "yellow"), "blocked": ("BLOCK", "red"),
-               "working": ("WORK", "green"), "stale": ("STALE", "magenta"), "done": ("DONE", "white"),
-               "exited": ("EXIT", "white")}
+               "working": ("WORK", "green"), "stale": ("STALE", "magenta"),
+               "done": ("✓DONE", "cyan"), "exited": ("✕EXIT", "white")}
+DIM_STATUSES = ("exited",)  # The badge of a closed session is dim, so that it does not look like a finished task.
 MODEL_COLORS = {"haiku": "cyan", "sonnet": "blue", "opus": "magenta", "fable": "green"}
 MAX_MODELS = 3  # The Models meter adds the agent time of the other models as "other".
 EVENT_COLORS = {"prompt": "yellow", "start": "green", "resume": "cyan", "end": "white"}
@@ -203,7 +204,7 @@ def fit(text, size):
 
 def badge(status):
     text, color = STATUS_LOOK.get(status, ("?", "white"))
-    return (f" {text:<5} ", f"black on_{color}")
+    return (f" {text:<5} ", f"black on_{color}" + (" dim" if status in DIM_STATUSES else ""))
 
 
 def meter(label, parts, size):
