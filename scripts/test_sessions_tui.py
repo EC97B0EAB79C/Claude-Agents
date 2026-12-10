@@ -1,9 +1,17 @@
+import tempfile
 import time
 import unittest
 from pathlib import Path
 
 import sessions
 import sessions_tui
+from seen_state import SeenState
+
+TEMP_DIR = tempfile.TemporaryDirectory()  # The tests must not write the real ~/.claude/sessions-seen.json.
+
+
+def tearDownModule():
+    TEMP_DIR.cleanup()
 
 
 def stamp(seconds_ago):
@@ -19,11 +27,14 @@ def make_session(title, status="working", calls=(), needs="none", waiting_since=
             "header_time": time.time() - waiting_since}
 
 
-def make_app(*every):
+def make_app(*every, seen_ago=0):
+    """Return an app whose last look was seen_ago seconds ago, with a seen file in a temp folder."""
+    seen_path = Path(TEMP_DIR.name) / f"seen-{time.time_ns()}.json"
+
     def load(include_done, order):
         shown = [s for s in every if include_done or s["status"] not in sessions.CLOSED_STATUSES]
         return [], list(every), shown
-    app = sessions_tui.App(load)
+    app = sessions_tui.App(load, SeenState(seen_path, time.time() - seen_ago))
     app.reload()
     return app
 
@@ -210,6 +221,75 @@ class InboxViewTest(unittest.TestCase):
         self.assertRegex(text, r"n\s+Waiting inbox")
         app.handle("x")
         self.assertFalse(app.help)
+
+
+class MarksTest(unittest.TestCase):
+    """The SESSIONS rows are 1260, 180, 360, and 120 seconds old, so a last look 300 seconds ago leaves 2 new rows."""
+
+    def star_lines(self, app, width=120):
+        return [line for line in screen_text(app, width) if line.startswith("* ")]
+
+    def test_marks_new_rows_only(self):
+        app = make_app(*SESSIONS, seen_ago=300)
+        lines = screen_text(app, 120)
+        marked = [line for line in lines if line.startswith("*")]
+        self.assertEqual(len(marked), 4)  # 2 sessions with 1 new agent row each.
+        self.assertTrue(any("tests" in line and "WORK" in line for line in marked))
+        self.assertTrue(any("update fixtures" in line for line in marked))
+        self.assertFalse(any("run integration tests" in line for line in marked))
+        api_docs = next(line for line in lines if "api-docs" in line)
+        self.assertTrue(api_docs.startswith("  "))
+        self.assertEqual(api_docs.index("WAIT" if "WAIT" in api_docs else "WORK"), 3)  # The columns do not shift.
+
+    def test_marks_on_cards_at_40_columns(self):
+        app = make_app(*SESSIONS, seen_ago=300)
+        lines = screen_text(app, 40)
+        self.assertTrue(any(line.startswith("* ") and "WORK" in line for line in lines))
+        self.assertTrue(any(line.startswith("* ") and "▶ " in line for line in lines))
+
+    def test_enter_clears_session_marks(self):
+        existing = Path(TEMP_DIR.name) / "tests.md"  # save() drops the keys of files that do not exist.
+        existing.touch()
+        opened = dict(SESSIONS[0], path=existing)
+        app = make_app(opened, *SESSIONS[1:], seen_ago=300)
+        self.assertEqual(app.sessions[app.selected]["title"], "tests")
+        app.handle("\n")
+        self.assertEqual(app.view, "detail")
+        app.handle("q")
+        self.assertFalse(app.session_is_new(opened))
+        self.assertTrue(app.session_is_new(SESSIONS[1]))
+        saved = SeenState(app.seen.path, 0)  # The file keeps the look.
+        self.assertFalse(sessions_tui.new_rows(opened, saved.seen_time(existing)))
+
+    def test_m_marks_all_seen(self):
+        app = make_app(*SESSIONS, seen_ago=300)
+        app.handle("m")
+        self.assertEqual(app.new_count(), 0)
+        self.assertEqual(self.star_lines(app), [])
+        self.assertNotIn(" new ", "\n".join(screen_text(app, 120)))
+        self.assertTrue(app.seen.path.exists())
+
+    def test_new_count_in_header(self):
+        app = make_app(*SESSIONS, seen_ago=300)
+        self.assertEqual(app.new_count(), 2)
+        self.assertIn(" 2 new ", screen_text(app, 120)[0])
+        self.assertIn("* new event since your last look", "\n".join(screen_text(app, 120)))
+        self.assertTrue(screen_text(app, 40)[0].endswith(" 2 new"))  # The trailing space is stripped.
+
+    def test_missing_seen_file_shows_no_marks(self):
+        app = make_app(*SESSIONS)
+        self.assertEqual(app.new_count(), 0)
+        self.assertEqual(self.star_lines(app), [])
+
+    def test_polling_does_not_write(self):
+        app = make_app(*SESSIONS, seen_ago=300)
+        app.reload()
+        self.assertFalse(app.seen.path.exists())
+
+    def test_help_lists_m(self):
+        app = make_app(*SESSIONS)
+        app.handle("?")
+        self.assertRegex("\n".join(screen_text(app, 40)), r"m\s+Mark all seen")
 
 
 if __name__ == "__main__":

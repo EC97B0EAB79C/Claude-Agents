@@ -120,12 +120,15 @@ The screen has four views:
 - **Waiting inbox** (key n): only the sessions that wait for you, the longest wait first. Each entry shows the wait time and the time it began, the goal, all open questions (the ask rows after your last prompt without an answered row, else the Needs you text of an older log), and the agent calls that ended in the current turn. Enter shows the session in the list, n goes back, and q stops the script. Below 100 columns, the entries are cards without the heading lines and the ended calls.
 - **Detail**: the Summary tab shows the Goal, Needs you, Done, Decisions, and Next step sections, and a timeline of your prompts, the agent calls, and the skill loads. The Log tab shows the log rows, the newest first.
 
+**Marks since your last look**: an orange `*` before a session or an agent row shows a log event that is newer than your last look at that session. The header shows the count of new log rows, for example ` 4 new `, and a note under a wide list gives the time of the last look. Nothing is hidden by the marks. Press m to mark all as seen, or Enter on a session to clear its marks. In a terminal with fewer than 256 colors, the marks are yellow. The viewer saves the times in `~/.claude/sessions-seen.json` only when you press m or Enter, not on each refresh. Only the viewer writes this file, the hooks do not, and it holds times only. If the file is missing or bad, the viewer starts with no marks. The file is safe to delete.
+
 The meters at the top show the sessions by status, the agent calls of today, and the agent time of today for each model. The Models meter shows the 3 models with the most agent time. It adds the time of all other models as "other".
 
 | Key | Action |
 |-----|--------|
 | ↑ ↓, j k, Page Up, Page Down | Select a session. In the detail view, scroll. |
-| Enter | Open the detail view of the selected session. |
+| Enter | Open the detail view of the selected session, and mark its session as seen. |
+| m | Mark all sessions as seen: removes all `*` marks and the count in the header. In the list only. |
 | t | Show all agent calls since the last prompt, or only the running agents. |
 | Tab | Go between the Summary and Log tabs. |
 | g | Show the running agents of all sessions, or go back to the list. In the running agents view, Enter shows the session of the selected agent in the list, / searches the agent, the task, and the session, and q stops the script. In the detail view, g does nothing. |

@@ -16,6 +16,7 @@ from collections import Counter
 
 import sessions
 from agent_tracking import agent_calls, caller_of, is_running, run_time, running_agents, skill_loads
+from seen_state import SEEN_FILE, SeenState
 
 REFRESH_MS = 2000
 NARROW_WIDTH = 100
@@ -34,16 +35,17 @@ FILTERS = [None, "waiting for you", "blocked", "working", "stale", "done", "exit
 COLORS = {"black": curses.COLOR_BLACK, "red": curses.COLOR_RED, "green": curses.COLOR_GREEN,
           "yellow": curses.COLOR_YELLOW, "blue": curses.COLOR_BLUE, "magenta": curses.COLOR_MAGENTA,
           "cyan": curses.COLOR_CYAN, "white": curses.COLOR_WHITE}
+ORANGE_256 = 208  # "orange" needs the 256-color palette; a terminal with 8 colors shows yellow.
 SELECTED, COLUMN_HEADER, KEY = "black on_cyan", "black on_green", "black on_cyan"
-LIST_KEYS = [("Enter", "Detail"), ("t", "All/running agents"), ("/", "Search"), ("f", "Filter"), ("s", "Sort"),
+LIST_KEYS = [("Enter", "Detail"), ("m", "Mark all seen"), ("t", "All/running agents"), ("/", "Search"), ("f", "Filter"), ("s", "Sort"),
              ("a", "Done/exited"), ("?", "Keys"), ("q", "Quit")]
 # For a narrow terminal.
 SHORT_LABELS = {"All/running agents": "Agents", "Done/exited": "Done", "Summary/Log": "Log", "Go to session": "Go",
-                "Back to sessions": "Back"}
+                "Back to sessions": "Back", "Mark all seen": "Seen"}
 DETAIL_KEYS = [("Tab", "Summary/Log"), ("↑↓", "Scroll"), ("q", "Back")]
 INBOX_KEYS = [("Enter", "Go to session"), ("n", "Back"), ("↑↓", "Move"), ("q", "Quit")]
 # The list has keys that the key bar cannot show in 40 columns, so "?" opens this overlay.
-HELP_KEYS = [("↑↓ j k", "Select, or scroll"), ("Enter", "Open detail"), ("t", "All calls or running"),
+HELP_KEYS = [("↑↓ j k", "Select, or scroll"), ("Enter", "Open detail, and mark its session seen"), ("m", "Mark all seen"), ("t", "All calls or running"),
              ("Tab", "Summary or Log"), ("g", "Running agents"), ("n", "Waiting inbox"), ("/", "Search"),
              ("f", "Filter by status"), ("s", "Change order"), ("a", "Show done, exited"), ("?", "This help"),
              ("Esc q", "Back, or quit")]
@@ -129,6 +131,21 @@ def needs_you(session):
 
 def running_text(call):
     return f"▶ {call['agent']} {call['task']}  {sessions.duration(run_time(call))}"
+
+
+def new_rows(session, seen_time):
+    """Return the log rows that came after the last look."""
+    return [row for row in session["rows"] if sessions.row_time(row) > seen_time]
+
+
+def node_is_new(node, seen_time):
+    """Say if the call or skill began or ended after the last look."""
+    return node["start"] > seen_time or (node.get("end") or 0) > seen_time
+
+
+def new_mark(is_new):
+    """Return the 2 cells before a badge. They stay blank when nothing is new, so the columns do not shift."""
+    return ("* ", "orange bold") if is_new else ("  ", "")
 
 
 def today_start():
@@ -246,7 +263,9 @@ def header_lines(app, width):
     model_text = "  ".join(f"{name} {sessions.duration(seconds)}" for name, seconds in models)
     status_parts = [(counts[status], color) for status, (_, color) in STATUS_LOOK.items()]
     model_parts = [(seconds, MODEL_COLORS.get(name, "white")) for name, seconds in models]
-    return [(align_right(meter("Sessions", status_parts, size) + [(" " + statuses, "")],
+    new_count = app.new_count()
+    new_badge = [(f" {new_count} new ", "black on_orange bold")] if new_count else []
+    return [(align_right(meter("Sessions", status_parts, size) + [(" " + statuses + " ", "")] + new_badge,
                          time.strftime("%H:%M:%S"), width), ""),
             (meter("Agents", [(running, "green"), (len(calls) - running, "white")], size)
              + [(f" {running} running, {len(calls)} calls today", "")], ""),
@@ -302,22 +321,30 @@ def wide_list(app, width, height):
     goal_width = max(width - 69, 10)
 
     def row(session, row_style):
-        return [([badge(session["status"]), (fit(" " + session["title"], 23) + " ", "bold"),
+        return [([new_mark(app.session_is_new(session)), badge(session["status"]), (fit(" " + session["title"], 23) + " ", "bold"),
                   (fit(sessions.label(session), goal_width), ""), (" ", ""), now_segment(session, 30),
                   (sessions.clock(session["updated"])[:5].rjust(6), "dim")], row_style)]
-    head = f"{'':7}{fit(' SESSION', 24)}{fit('NAME', goal_width)}{fit(' NOW', 31)}   UPD"
+    head = f"{'':9}{fit(' SESSION', 24)}{fit('NAME', goal_width)}{fit(' NOW', 31)}   UPD"
     body, focus = list_body(app, row)
     panel = panel_lines(app.sessions[app.selected], width) if app.sessions and height >= PANEL_MIN_HEIGHT else []
     top = header_lines(app, width) + [BLANK, ([(head, "")], COLUMN_HEADER)]
-    return top, body, focus, panel + key_bar(app, LIST_KEYS, width)
+    return top, body, focus, panel + new_note(app, width) + key_bar(app, LIST_KEYS, width)
+
+
+def new_note(app, width):
+    """Return the note that explains the marks, for a wide list that has marks."""
+    if not app.new_count():
+        return []
+    text = f"* new event since your last look ({sessions.clock(app.seen.all_seen)[-5:]}). Enter on a session clears its marks."
+    return [BLANK] + [([("  " + part, "dim")], "") for part in textwrap.wrap(text, max(width - 4, 20))]
 
 
 def narrow_list(app, width):
     def card(session, row_style):
-        return [([badge(session["status"]), (" " + session["title"], "bold"),
+        return [([new_mark(app.session_is_new(session)), badge(session["status"]), (" " + session["title"], "bold"),
                   ("  " + sessions.clock(session["updated"]), "dim")], row_style),
-                ([("   " + sessions.label(session), "")], row_style),
-                ([("   ", ""), now_segment(session, width - 4)], row_style)]
+                ([("     " + sessions.label(session), "")], row_style),
+                ([("     ", ""), now_segment(session, width - 6)], row_style)]
     body, focus = list_body(app, card)
     return header_lines(app, width) + [BLANK], body, focus, key_bar(app, LIST_KEYS, width)
 
@@ -329,16 +356,16 @@ def list_body(app, session_lines):
     for index, session in enumerate(app.sessions):
         start = len(body)
         body += session_lines(session, SELECTED if index == app.selected else "")
-        body += tree_lines(session, app.running_only)
+        body += tree_lines(session, app.running_only, app.seen_time(session))
         if index == app.selected:
             focus = (start, len(body) - 1)
     return body or empty_lines(app), focus
 
 
-def tree_lines(session, running_only):
+def tree_lines(session, running_only, seen_time):
     """Return one line for each agent call and skill load since the last prompt."""
     tree = call_tree(turn_nodes(session["rows"]), running_only)
-    return [([node_badge(node), (" " + prefix, "dim")] + node_segments(node), "") for prefix, node in tree]
+    return [([new_mark(node_is_new(node, seen_time)), node_badge(node), (" " + prefix, "dim")] + node_segments(node), "") for prefix, node in tree]
 
 
 def panel_lines(session, width):
@@ -593,8 +620,10 @@ def compose(screen, height, first):
 class App:
     """The state of the screen: the view, the selected session, and the search."""
 
-    def __init__(self, load_sessions=sessions.load_sessions):
-        self.load_sessions = load_sessions  # Given from outside, so that tests need no session files.
+    def __init__(self, load_sessions=sessions.load_sessions, seen=None):
+        # Both are given from outside, so that tests need no session files and do not write the real seen file.
+        self.load_sessions = load_sessions
+        self.seen = seen or SeenState(SEEN_FILE, time.time())
         self.view, self.tab, self.selected, self.first = "list", "summary", 0, 0
         self.help = False  # The help overlay: it shows over any view and the next key closes it.
         self.inbox_selected = 0
@@ -615,6 +644,23 @@ class App:
         self.sessions = [session for session in shown if self.matches(session)]
         paths = [session["path"] for session in self.sessions]
         self.selected = paths.index(path) if path in paths else min(self.selected, max(len(paths) - 1, 0))
+
+    def seen_time(self, session):
+        return self.seen.seen_time(session["path"])
+
+    def session_is_new(self, session):
+        return bool(new_rows(session, self.seen_time(session)))
+
+    def new_count(self):
+        return sum(len(new_rows(session, self.seen_time(session))) for session in self.every)
+
+    def mark_seen(self, session_path=None):
+        """Mark one session, or all sessions, as seen now, and save. Only these keys write the file."""
+        if session_path:
+            self.seen.mark_session(session_path, time.time())
+        else:
+            self.seen.mark_all(time.time())
+        self.seen.save()
 
     def agent_items(self):
         """Return the running agents that the search matches, longest run first."""
@@ -668,7 +714,10 @@ class App:
         elif key in ("\n", "\r", curses.KEY_ENTER) and self.view == "inbox":
             self.open_inbox_session()
         elif key in ("\n", "\r", curses.KEY_ENTER) and self.sessions and self.view != "detail":
+            self.mark_seen(self.sessions[self.selected]["path"])
             self.show("detail")
+        elif key == "m" and self.view == "list":
+            self.mark_seen()
         elif key == "g" and self.view in ("list", "agents"):
             self.show("list" if self.view == "agents" else "agents")
         elif key == "n" and self.view != "detail":
@@ -728,12 +777,14 @@ class App:
 def make_style():
     """Return a function that turns a style such as "bold yellow" into a curses attribute."""
     pairs = {}
+    orange = ORANGE_256 if curses.has_colors() and curses.COLORS >= 256 else curses.COLOR_YELLOW
+    colors = dict(COLORS, orange=orange)
 
     def style(name):
         words = name.split()
         attribute = (curses.A_BOLD if "bold" in words else 0) | (curses.A_DIM if "dim" in words else 0)
-        foreground = next((COLORS[word] for word in words if word in COLORS), -1)
-        background = next((COLORS[word[3:]] for word in words if word.startswith("on_")), -1)
+        foreground = next((colors[word] for word in words if word in colors), -1)
+        background = next((colors[word[3:]] for word in words if word.startswith("on_")), -1)
         if not curses.has_colors():
             return attribute | (curses.A_REVERSE if background != -1 else 0)
         if (foreground, background) not in pairs:
@@ -767,7 +818,7 @@ def run(window):
     except curses.error:
         pass  # Some terminals cannot hide the cursor.
     window.timeout(REFRESH_MS)
-    style, app, lines = make_style(), App(), []
+    style, app, lines = make_style(), App(seen=SeenState(SEEN_FILE, time.time())), []
     while True:
         height, width = window.getmaxyx()
         try:
