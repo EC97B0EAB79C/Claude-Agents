@@ -18,18 +18,19 @@ import sessions
 
 REFRESH_MS = 2000
 NARROW_WIDTH = 100
+PANEL_MIN_HEIGHT = 20  # Under this height, the panel would push the key bar and the search prompt out.
 # The order must match sessions.STATUS_ORDER: the meters use it.
 STATUS_LOOK = {"waiting for you": ("WAIT", "yellow"), "blocked": ("BLOCK", "red"),
                "working": ("WORK", "green"), "done": ("DONE", "white"), "exited": ("EXIT", "white")}
 MODEL_COLORS = {"haiku": "cyan", "sonnet": "blue", "opus": "magenta", "fable": "green"}
 MAX_MODELS = 3  # The Models meter adds the agent time of the other models as "other".
 EVENT_COLORS = {"prompt": "yellow", "start": "green", "resume": "cyan", "end": "white"}
-FILTERS = [None, "waiting for you", "blocked", "working"]
+FILTERS = [None, "waiting for you", "blocked", "working", "done", "exited"]
 COLORS = {"black": curses.COLOR_BLACK, "red": curses.COLOR_RED, "green": curses.COLOR_GREEN,
           "yellow": curses.COLOR_YELLOW, "blue": curses.COLOR_BLUE, "magenta": curses.COLOR_MAGENTA,
           "cyan": curses.COLOR_CYAN, "white": curses.COLOR_WHITE}
 SELECTED, COLUMN_HEADER, KEY = "black on_cyan", "black on_green", "black on_cyan"
-LIST_KEYS = [("Enter", "Detail"), ("t", "All/running agents"), ("/", "Search"), ("f", "Filter"), ("a", "Done"),
+LIST_KEYS = [("Enter", "Detail"), ("t", "All/running agents"), ("/", "Search"), ("f", "Filter"), ("a", "Done/exited"),
              ("q", "Quit")]
 DETAIL_KEYS = [("Tab", "Summary/Log"), ("↑↓", "Scroll"), ("q", "Back")]
 STEPS = {curses.KEY_DOWN: 1, "j": 1, curses.KEY_UP: -1, "k": -1, curses.KEY_NPAGE: 10, curses.KEY_PPAGE: -10}
@@ -179,6 +180,8 @@ def today_start():
 
 
 def char_width(char):
+    if unicodedata.combining(char):
+        return 0
     return 2 if unicodedata.east_asian_width(char) in "WF" else 1
 
 
@@ -205,8 +208,14 @@ def badge(status):
 def meter(label, parts, size):
     """Return an htop meter: a label, then one run of bars for each (amount, color) part."""
     total = sum(amount for amount, _ in parts) or 1
-    bars = [("|" * round(amount / total * size), color) for amount, color in parts]
-    used = sum(len(text) for text, _ in bars)
+    bars, done, drawn = [], 0, 0
+    for amount, color in parts:
+        # Round the running sum, not each part, so that the bars never pass size.
+        done += amount
+        reach = round(done / total * size)
+        bars.append(("|" * (reach - drawn), color))
+        drawn = reach
+    used = drawn
     return [(f"{label:<9}[", "cyan bold")] + bars + [(" " * max(size - used, 0) + "]", "")]
 
 
@@ -300,7 +309,7 @@ def key_bar(app, keys):
     if app.typing:
         return [([("Search: ", "cyan bold"), (app.query + "▏", "")], "")]
     segments = [part for key, label in keys for part in ((key, KEY), (f" {label}  ", ""))]
-    shown = [app.status_filter, app.query and f'"{app.query}"', "with done" if app.show_done else "",
+    shown = [app.status_filter, app.query and f'"{app.query}"', "with done/exited" if app.show_done else "",
              "running agents only" if app.running_only else ""]
     return [(segments + [(", ".join(filter(None, shown)), "yellow")], "")]
 
@@ -308,10 +317,10 @@ def key_bar(app, keys):
 def empty_lines(app):
     if not app.every:
         return [([("  No session files found. Run: sessions.py check", "yellow")], "")]
-    return [([("  No sessions to show. Press a to show done sessions, or change f or /.", "")], "")]
+    return [([("  No sessions to show. Press a to show done and exited sessions, or change f or /.", "")], "")]
 
 
-def wide_list(app, width):
+def wide_list(app, width, height):
     goal_width = max(width - 69, 10)
 
     def row(session, row_style):
@@ -320,7 +329,7 @@ def wide_list(app, width):
                   (sessions.clock(session["updated"])[:5].rjust(6), "dim")], row_style)]
     head = f"{'':7}{fit(' SESSION', 24)}{fit('NAME', goal_width)}{fit(' NOW', 31)}   UPD"
     body, focus = list_body(app, row)
-    panel = panel_lines(app.sessions[app.selected], width) if app.sessions else []
+    panel = panel_lines(app.sessions[app.selected], width) if app.sessions and height >= PANEL_MIN_HEIGHT else []
     top = header_lines(app, width) + [BLANK, ([(head, "")], COLUMN_HEADER)]
     return top, body, focus, panel + key_bar(app, LIST_KEYS)
 
@@ -357,16 +366,23 @@ def tree_lines(session, running_only):
 def panel_lines(session, width):
     """Return 7 lines about the selected session, for under the wide list."""
     calls = agent_calls(session["rows"])
-    rows = [("Goal", session["goal"], "")]
+    rows = [("Goal", session["goal"], "")] if session["goal"] else []
     if needs_you(session):
         rows.append(("Needs you", needs_you(session), "yellow"))
-    rows += [("Last", f"{c['agent']} {c['outcome'] if c['failed'] else 'done in ' + sessions.duration(run_time(c))}: "
-              f"{c['result']}", "red" if c["failed"] else "") for c in [c for c in calls if c["end"]][-1:]]
+    rows += [("Last", f"{c['agent']} {call_outcome(c)}: {c['result']}", "red" if c["failed"] else "")
+             for c in [c for c in calls if c["end"]][-1:]]
     rows += [("Done", item, "") for item in section(session["text"], "Done")[-1:]]
     rows += [("Decided", item, "") for item in section(session["text"], "Decisions")[-1:]]
     lines = [([(f"─ {sessions.label(session)}  {session['title']} " + "─" * width, "dim")], "")]
     lines += [([(f" {label:<10}", "cyan bold"), (text, style)], "") for label, text, style in rows[:6]]
     return lines + [BLANK] * (7 - len(lines))
+
+
+def call_outcome(call):
+    """Return the outcome of an ended call. An end row with no outcome is a message, not a call end."""
+    if call["failed"]:
+        return call["outcome"]
+    return f"done in {sessions.duration(run_time(call))}" if call["outcome"] else "message"
 
 
 def detail_view(app, width):
@@ -381,7 +397,7 @@ def detail_view(app, width):
 
 def summary_lines(session, width):
     """Return the goal, what the session needs, the auditor sections, and the timeline."""
-    lines = block("Goal", [session["goal"]], width)
+    lines = block("Goal", [session["goal"]] if session["goal"] else [], width)
     lines += block("Needs you", [needs_you(session)] if needs_you(session) else [], width)
     for heading in ("Done", "Decisions", "Next step"):
         lines += block(heading, section(session["text"], heading), width)
@@ -405,7 +421,7 @@ def timeline_lines(rows):
         elif row[1] in ("start", "resume"):
             lines.append(([(f"  {row[0][11:16]} ", "dim")] + call_segments(next(calls)), ""))
         elif row[1] == "skill" and row[4] != "preloaded":
-            by = f"  by {row[5][5:].split(' @')[0]}" if field(row, 5) else ""
+            by = f"  by {caller_of(row)['caller']}" if caller_of(row)["caller"] else ""
             lines.append(([(f"  {row[0][11:16]} ", "dim")] + node_segments(skill_loads([row])[0]) + [(by, "dim")], ""))
     return [([("Timeline", "cyan bold")], "")] + lines if lines else []
 
@@ -416,10 +432,12 @@ def log_lines(rows):
               ("  ".join(part for part in row[2:] if part.strip("- ")), "")], "") for row in reversed(rows)]
 
 
-def build_screen(app, width):
+def build_screen(app, width, height):
     if app.view == "detail" and app.sessions:
         return detail_view(app, width)
-    return (narrow_list if width < NARROW_WIDTH else wide_list)(app, width)
+    if width < NARROW_WIDTH:
+        return narrow_list(app, width)
+    return wide_list(app, width, height)
 
 
 def compose(screen, height, first):
@@ -471,6 +489,8 @@ class App:
             self.move(STEPS[key])
         elif key in ("\n", "\r", curses.KEY_ENTER) and self.sessions and self.view != "detail":
             self.show("detail")
+        elif self.view == "detail" and key in ("t", "/", "f", "a"):
+            pass  # A reload would change the list under the detail.
         elif key == "t":
             self.running_only = not self.running_only
         elif key == "\t" and self.view == "detail":
@@ -493,6 +513,7 @@ class App:
             self.selected = max(0, min(self.selected + step, len(self.sessions) - 1))
 
     def type_search(self, key):
+        before = self.query
         if key in ("\n", "\r", curses.KEY_ENTER):
             self.typing = False
         elif key == "\x1b":
@@ -501,7 +522,8 @@ class App:
             self.query = self.query[:-1]
         elif isinstance(key, str) and key.isprintable():
             self.query += key
-        self.selected = 0
+        if self.query != before:
+            self.selected = 0
 
 
 def make_style():
@@ -546,11 +568,14 @@ def run(window):
     except curses.error:
         pass  # Some terminals cannot hide the cursor.
     window.timeout(REFRESH_MS)
-    style, app = make_style(), App()
+    style, app, lines = make_style(), App(), []
     while True:
-        app.reload()
         height, width = window.getmaxyx()
-        lines, app.first = compose(build_screen(app, width), height, app.first)
+        try:
+            app.reload()
+            lines, app.first = compose(build_screen(app, width, height), height, app.first)
+        except (IndexError, ValueError):
+            pass  # A file in the middle of a write: keep the last good screen.
         paint(window, lines, style)
         try:
             key = window.get_wch()

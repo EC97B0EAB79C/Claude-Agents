@@ -90,7 +90,18 @@ def git_branch(project):
 def read_log(path):
     if not path.exists():
         return []
-    return [line.rstrip("\n").split(" | ") for line in path.open() if line.strip()]
+    rows = (line.rstrip("\n").split(" | ") for line in path.open() if line.strip())
+    return [row for row in rows if is_complete(row)]
+
+
+def is_complete(row):
+    """Say if the row has all 5 fields and a time. The hook appends while a reader reads, so the
+    last row can be cut."""
+    try:
+        time.strptime(row[0], TIME_FORMAT)
+    except ValueError:
+        return False
+    return len(row) >= 5
 
 
 def open_calls(rows):
