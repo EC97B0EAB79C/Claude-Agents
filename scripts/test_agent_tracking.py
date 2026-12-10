@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 
 import agent_tracking
+import seen_state
 import sessions
 
 
@@ -87,3 +88,49 @@ class ReadSessionTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SeenStateTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        self.path = self.folder / "seen.json"
+        self.session = self.folder / "a.md"
+        self.session.write_text("x")
+
+    def test_seen_missing_file_starts_now(self):
+        state = seen_state.SeenState(self.path, 500)
+        self.assertEqual(state.seen_time(self.session), 500)
+
+    def test_seen_corrupt_file(self):
+        for text in ["{bad", '{"all": "x", "sessions": []}', "[]", ""]:
+            self.path.write_text(text)
+            self.assertEqual(seen_state.SeenState(self.path, 7).seen_time(self.session), 7)
+
+    def test_mark_session_then_seen_time(self):
+        state = seen_state.SeenState(self.path, 100)
+        state.mark_session(self.session, 200)
+        state.save()
+        again = seen_state.SeenState(self.path, 900)
+        self.assertEqual(again.seen_time(self.session), 200)
+        self.assertEqual(again.seen_time(self.folder / "other.md"), 100)
+
+    def test_mark_all_clears_sessions(self):
+        state = seen_state.SeenState(self.path, 100)
+        state.mark_session(self.session, 200)
+        state.mark_all(300)
+        self.assertEqual(state.seen_time(self.session), 300)
+        self.assertEqual(state.sessions, {})
+
+    def test_save_drops_missing_paths(self):
+        state = seen_state.SeenState(self.path, 100)
+        state.mark_session(self.folder / "gone.md", 200)
+        state.save()
+        self.assertEqual(json.loads(self.path.read_text())["sessions"], {})
+
+    def test_save_failure_keeps_memory(self):
+        state = seen_state.SeenState(self.folder / "no-folder" / "seen.json", 100)
+        state.mark_session(self.session, 200)
+        state.save()
+        self.assertEqual(state.seen_time(self.session), 200)
