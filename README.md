@@ -1,52 +1,68 @@
 # Claude-Agents
 
-A set of Claude Code agents and skills. One main agent, the auditor, splits each request into steps. Specialist agents do each step. The auditor decides from their reports.
+A set of Claude Code agents and skills. The main agent, the auditor, runs the main loop. A cheap agent reads large files. The other subagents think and work in their own context. Each subagent returns a short report, so the context of the auditor stays small.
 
 Clone this repository as the `.claude` folder of a project.
 
 ```mermaid
 flowchart TD
-    user(["User request"]) --> auditor["<b>auditor</b><br/>chooses steps and decides"]
+    user(["User request"]) --> auditor["<b>auditor</b> (sonnet)<br/>keeps the loop and decides"]
 
-    subgraph understand ["Understand"]
-        researcher["<b>researcher</b><br/>finds facts"]
-    end
-
-    subgraph ideas ["Idea flow (open requests)"]
-        brainstormers["<b>brainstormer-fast, -high, -web, duke</b><br/>give ideas"]
-        planner["<b>planner</b><br/>selects ideas"]
-        brainstormers -->|ideas| planner
-    end
-
-    subgraph build ["Build"]
-        architect["<b>architect</b><br/>writes the plan"]
-        worker["<b>worker, worker-copilot</b><br/>change code and documents"]
-        reviewer["<b>reviewer</b><br/>finds faults"]
-        architect -->|tasks| worker -->|diff| reviewer
-    end
-
-    clerk["<b>clerk</b><br/>runs checks, commits, keeps the progress file"]
-    vaultManager["<b>vault-manager</b><br/>reads and writes notes"]
-    vault[("Obsidian vault<br/>../vault/")]
+    researcher["<b>researcher</b> (haiku)<br/>reads large files, writes context files"]
+    brainstormer["<b>brainstormer</b><br/>lens: fast, deep, web, contrarian"]
+    analyst["<b>analyst</b> (sonnet or opus)<br/>mode: design, review, solve, select"]
+    worker["<b>worker</b> (haiku or sonnet)<br/>changes code and documents"]
+    clerk["<b>clerk</b> (haiku)<br/>start, verify, commit, push"]
+    vaultManager["<b>vault-manager</b><br/>writes notes"]
+    context[(".claude/context/<br/>large facts")]
+    session[("session file and log<br/>for the user")]
 
     auditor -->|question| researcher
-    auditor -->|topic| ideas
-    auditor -->|goal| architect
+    auditor -->|topic| brainstormer
+    auditor -->|mode and goal| analyst
+    auditor -->|task| worker
     auditor -.->|operations| clerk
-    auditor -.->|ask, note| vaultManager
-    vaultManager <--> vault
+    auditor -.->|note| vaultManager
 
-    researcher -->|facts| auditor
-    planner -->|selected ideas| auditor
-    reviewer -->|faults| auditor
-    ideas -.->|question| researcher
-    build -.->|question| researcher
+    researcher -->|writes| context
+    brainstormer -->|writes ideas| context
+    context -->|read| analyst
+    context -->|read| worker
+    auditor -->|edits| session
+    clerk -->|starts| session
+
+    researcher -->|short facts| auditor
+    analyst -->|short result| auditor
+    worker -->|status| auditor
 ```
+
+## The main loop
+
+1. The auditor reads only its own state: the session file, the plan files, and `.claude/project.md`.
+2. The researcher (haiku) reads large files and returns 150 words or fewer. It writes the long facts to `.claude/context/<name>.md`.
+3. The auditor gives the path of a context file to the next agent. It does not copy the content.
+4. The analyst and the worker think and work in their own context. They return a short report.
+5. For a fault, the auditor sends the fault to the same worker with `SendMessage`. The worker keeps its context.
+6. The clerk runs VERIFY and COMMIT in one message. The full tests run once at the end of a plan, or for each important change.
+
+## Agents
+
+| Agent | Model | Job |
+|---|---|---|
+| `auditor` | sonnet | Main loop. Chooses the steps and decides from the reports. |
+| `researcher` | haiku | Reads code, logs, documents, and the vault. Writes context files and the project profile. |
+| `analyst` | sonnet, or opus for important changes | Thinks in one mode: `design` (plan), `review` (faults), `solve` (root cause), `select` (ideas). |
+| `brainstormer` | haiku or sonnet | Gives ideas through one lens: `fast`, `deep`, `web`, or `contrarian`. |
+| `worker` | from the task difficulty | Does one task. Uses GitHub Copilot CLI if the task says so. |
+| `clerk` | haiku | Starts the branch and the session file, runs the checks, commits, and pushes after approval. |
+| `vault-manager` | sonnet | Keeps the Obsidian vault in order. |
+
+The auditor sets the mode, the lens, the model, and the effort in each call.
 
 ## Nested subagents
 
-All subagents except the clerk and vault-manager can send the researcher (haiku) for facts. The researcher has the `vault` skill, so it can also give facts from the vault notes. They cannot send other agents. Each one gives the number of researcher calls in its report, and the auditor logs it.
-In a subagent file, Claude Code ignores the list in `Agent(...)`, so `Agent(researcher)` lets the subagent send any agent. The rule in the body of each agent file is the only limit.
+The analyst, the brainstormer, and the worker can send the researcher for facts. They cannot send other agents. Each one gives the number of researcher calls in its report.
+In a subagent file, Claude Code ignores the list in `Agent(...)`, so `Agent(researcher)` lets the subagent send any agent. The `agent-rules` skill is the only limit.
 
 ## Use
 
@@ -56,16 +72,89 @@ Start the auditor as the main agent:
 claude --agent auditor
 ```
 
+## Sessions
+
+Each Claude Code session in a project with these files gets a session file, also when you do not use the auditor. All projects write their session files to one folder, so you can see all sessions in one place.
+
+- The folder is `$SESSIONS_DIR`. If it is not set and the vault is linked, it is `../vault/Agent/sessions`, so Obsidian shows it on your phone. Otherwise, it is `~/.claude/agent-sessions`.
+- The session file is `<project>--<branch>.md`. Its top lines are Status, Goal, Needs you, and Name. Name is the session name: the name that you set with `/rename`, else the name that Claude Code makes. The displays show the Name in place of the Goal. If a session has no name yet, they show the Goal. In auditor sessions, its Done and Decisions lines tell what the agents did and why.
+- Hooks in `settings.json` keep the file current. No AI model runs in them.
+
+| Hook event | What the hook does |
+|---|---|
+| UserPromptSubmit | Makes the session file at the first prompt, with the prompt as the Goal. Sets Status to working. Logs the prompt. Writes the session name from the end of the transcript. |
+| Stop | Sets Status to waiting for you when Claude finishes its turn. Writes the session name. |
+| PermissionRequest, Notification, PreToolUse (AskUserQuestion) | Sets Status to waiting for you, and writes the question in Needs you, for example `Notice: worker asks: allow Bash? npm test`. |
+| SessionEnd | Sets Status to done. For an auditor session with open work, it asks you to continue in a new session. Logs an end for each open agent call. |
+| PreToolUse, PostToolUse, PostToolUseFailure (Agent, SendMessage) | Logs the start and the end of each agent call in `<project>--<branch>.log`. For a background call or a resume, PostToolUse logs the agent id. |
+| PreToolUse (Skill) | Logs each skill load. For each agent call, the hook also logs the skills that the agent file preloads. |
+| PostToolUse, PostToolUseFailure (all tools) | After you answer a question, sets Status back to working when the agent that asked uses a tool again. The hook takes approximately 35 ms for each tool call. |
+| SubagentStop | Logs the end of a background call or a resume. The hook finds the call by the agent id. |
+
+- Claude Code reads the hooks only when a session starts. After you change `settings.json`, start a new session.
+- If the auditor makes a new branch after the first prompt, the hook moves the session file and its log to the new branch.
+- Run `python3 .claude/scripts/sessions.py` to see all open sessions. Add `--all` to also see the done sessions. The hooks write each folder that they use to `~/.claude/agent-sessions-folders.txt`, so the script finds the sessions from any directory.
+- Run `python3 .claude/scripts/sessions.py --watch` to see the sessions in real time. It draws the list again every 2 seconds. Add a number to change the interval, for example `--watch 5`. Press Ctrl+C to stop.
+- The first line of each prompt goes into the session folder. If the folder is in your vault, do not put secrets in prompts.
+
+```
+web / export-csv                     WORKING          updated 05:07
+  Goal       Export the monthly report as a CSV file.
+  Running    worker (sonnet:medium) Task 3: write the CSV writer, 6m
+             researcher (haiku:medium) Find the date format rules (from worker), 1m
+  Last       04:56 clerk done in 40s: VERIFY: PASS / COMMIT: 9f2c1ab
+```
+
+### Full-screen view
+
+Run `python3 .claude/scripts/sessions.py tui` to see the sessions full screen, as in htop. The screen shows new data every 2 seconds. On Windows, first run `pip install windows-curses`.
+
+The screen has two views:
+- **List**: one row for each session, with the most urgent session at the top. Under each session, a tree shows its agent calls and skill loads since the last prompt. The panel under the list shows the selected session: the goal, what it needs from you, the last result, and the last item of Done and Decisions. If the terminal is narrower than 100 columns, the list shows one card for each session.
+- **Tree rows in the list**: the ST column shows AGENT for a subagent call and SKILL for a skill load. AGENT is white on blue while the agent runs, blue when it is done, and red when it failed. A call that an agent started is under that agent. ▶ shows a running call, ✓ shows a call that is done, and ✗ shows a failed call. ◆ shows a skill under the agent that loaded it. The skills that an agent file preloads are on one line. The color of the agent name shows the model: cyan for haiku, blue for sonnet, magenta for opus, and green for fable. The model is the model that ran the call, also for a call with the default model.
+- **Detail**: the Summary tab shows the Goal, Needs you, Done, Decisions, and Next step sections, and a timeline of your prompts, the agent calls, and the skill loads. The Log tab shows the log rows, the newest first.
+
+The meters at the top show the sessions by status, the agent calls of today, and the agent time of today for each model. The Models meter shows the 3 models with the most agent time. It adds the time of all other models as "other".
+
+| Key | Action |
+|-----|--------|
+| ↑ ↓, j k, Page Up, Page Down | Select a session. In the detail view, scroll. |
+| Enter | Open the detail view of the selected session. |
+| t | Show all agent calls since the last prompt, or only the running agents. |
+| Tab | Go between the Summary and Log tabs. |
+| / | Search the title and the goal. Enter keeps the search. Esc clears it. |
+| f | Show only one status. Press again for the next status. |
+| a | Show or hide the done sessions. |
+| Esc, q | Go back. In the list, Esc clears the search and the filter, and q stops the script. |
+
+If the vault is not linked, the agents write in `~/.claude/agent-sessions`, which is outside the project. Add that folder to `additionalDirectories` in `settings.local.json`, or Claude Code asks for permission.
+
+### A session does not show
+
+Run `python3 .claude/scripts/sessions.py check` from the project root. It shows the sessions folder, the folders that the hooks wrote to, and where the hook settings are.
+
+| Cause | What to do |
+|---|---|
+| The session ended, so its Status is done. | Add `--all`. |
+| "Folders that the hooks wrote to: none". The hooks did not run. | Start a new Claude Code session. Claude Code reads the hooks only when a session starts. Run `/hooks` in the session to see them. Make sure that `python3` runs in your shell. |
+| "Hooks in ...: no" for both files. | Use this repository as the `.claude` folder of the project, or as `~/.claude`. Claude Code does not read `settings.json` at the root of a project. |
+| The session runs in the cloud (claude.ai/code). | Its files are in its own container, not on your computer. The script cannot show it. |
+
 ## Skills
 
 | Skill | Use |
 |---|---|
+| `agent-rules` | Shared rules for each subagent, with the report style for text that another agent reads. |
 | `writing-style` | Rules for all text that a human reads. |
 | `coding-style` | Rules for code. |
 | `doc-writing` | Rules and section list for project documentation and handover. |
-| `idea-flow` | Two idea rounds, then select ideas, mockups, and approval. |
+| `design` | Analyst mode: write a plan with tasks and difficulties. |
+| `review` | Analyst mode: find the faults of a change. |
+| `select-ideas` | Analyst mode: select the best ideas. |
+| `problem-solving` | 8-step method to solve a problem. Coach mode for a human, agent mode for the analyst. |
+| `copilot` | Worker mode: give the task to GitHub Copilot CLI. |
+| `idea-flow` | One or two idea rounds, then selection, mockups, and approval. |
 | `multi-repo-fault` | Fix one repository first, then copy the fix to the others. |
-| `problem-solving` | 8-step method to solve a problem. Coach mode for a human, agent mode for the `problem-solver` agent. |
 | `vault` | Rules for work on the Obsidian vault. |
 
 ## Vault
@@ -75,7 +164,7 @@ The `vault-manager` agent keeps an Obsidian vault in order. It has five subcomma
 1. Run `.claude/scripts/link-vault.sh [--create] MASTER_VAULT` from the project root.
 2. Ask `vault-manager` to run `first-run`.
 
-The script links the vault folders into `../vault/`. To use another folder, for example in a global `~/.claude` install, set `VAULT_DIR` to an absolute path. It writes `../vault/.gitignore`, so git ignores all notes. It also adds the vault paths and the read-only rules to `settings.json`.
+The script links the vault folders into `../vault/`. To use another folder, for example in a global `~/.claude` install, set `VAULT_DIR` to an absolute path. It writes `../vault/.gitignore`, so git ignores all notes. It also adds the vault paths and the read-only rules to `settings.local.json`, so that git does not see your paths. For a global install, it writes them to `~/.claude/settings.json`.
 
 Two scripts help agents find notes without an LLM:
 

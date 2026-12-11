@@ -13,7 +13,7 @@ Run `<claude-dir>/scripts/link-vault.sh [--create] MASTER_VAULT [FOLDER...]` fro
 
 - It links the folders into `../vault/`, and links the vault folder `Agent` as `../vault/Agent`.
 - It writes `../vault/.gitignore`, so git ignores all notes.
-- It adds the vault paths to `additionalDirectories` and the deny rules for Daily and template to `settings.json`.
+- It adds the vault paths to `additionalDirectories` and the deny rules for Daily and template to `settings.local.json` (`settings.json` for a global install).
 
 The option `--create` makes missing folders in the master vault.
 
@@ -28,7 +28,7 @@ The option `--create` makes missing folders in the master vault.
 | `../vault/template` | Note templates | Read only |
 | `../vault/Agent` | Index, logs, reports, and guide. It is a folder of the vault, so it syncs with the vault | Read and write |
 
-The link script adds deny rules for Daily and template to `settings.json`. A symbolic link does not stop writes.
+The link script adds deny rules for Daily and template to the settings. A symbolic link does not stop writes.
 
 ## Start of each session
 

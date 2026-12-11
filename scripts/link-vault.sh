@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Link folders of the master vault into ../vault. Link the vault folder Agent as ../vault/Agent.
-# Write ../vault/.gitignore, so git ignores the notes. Add the vault paths to settings.json.
+# Write ../vault/.gitignore, so git ignores the notes. Add the vault paths to the local settings:
+# settings.local.json in a project, so that git does not see them, or settings.json in ~/.claude.
 # Run it from the project root. Set VAULT_DIR to use another vault folder, for example an absolute path.
 set -euo pipefail
 
@@ -23,7 +24,10 @@ link_folder() {
 
 # Give file tools access to the vault. Deny edits of the read-only folders, in the link and in the master.
 update_settings() {
-  python3 - "$(dirname "$0")/../settings.json" "$master" "$(realpath "$vault_dir")" "${read_only_folders[@]}" <<'PYTHON'
+  local claude_dir settings=settings.local.json
+  claude_dir=$(realpath "$(dirname "$0")/..")
+  [ "$claude_dir" = "$(realpath ~/.claude)" ] && settings=settings.json
+  python3 - "$claude_dir/$settings" "$master" "$(realpath "$vault_dir")" "${read_only_folders[@]}" <<'PYTHON'
 import json, os, sys
 path, master, vault, *read_only = sys.argv[1:]
 settings = json.load(open(path)) if os.path.exists(path) else {}

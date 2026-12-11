@@ -1,0 +1,522 @@
+#!/usr/bin/env python3
+"""Show the Claude Code sessions of all projects, and keep their status with hooks.
+
+Each session has two files in the sessions folder:
+  <project>--<branch>.md   the session file: Status, Goal, Needs you, and Name, then the auditor sections
+  <project>--<branch>.log  one line for each prompt and each agent call
+The hooks make the session file at the first prompt and keep Status current. The auditor
+writes the Done and Decisions sections. The sessions folder is $SESSIONS_DIR, else
+<vault>/Agent/sessions if the vault is linked, else ~/.claude/agent-sessions.
+The hooks write each folder that they use to ~/.claude/agent-sessions-folders.txt, so the
+display finds the sessions from any directory.
+
+Usage:
+  sessions.py [--all]            show the open sessions; --all also shows the done sessions
+  sessions.py --watch [SECONDS]  show the sessions again every 2 seconds, or every SECONDS
+  sessions.py tui                show the sessions full screen, like htop (sessions_tui.py)
+  sessions.py check              show the folders and the hook settings, to find a missing session
+  sessions.py path [--branch B]  print the session file of this folder and branch
+  sessions.py hook               handle a hook event; Claude Code sends the event on stdin
+"""
+
+import json
+import os
+import subprocess
+import sys
+import time
+from collections import Counter
+from pathlib import Path
+
+STATUS_ORDER = ["waiting for you", "blocked", "working", "done"]
+STATUS_COLORS = {"waiting for you": "33", "blocked": "31", "working": "32", "done": "90"}
+IDLE_WARNING = 30 * 60  # A working session with no change for this long can be stopped.
+OPEN_LIMIT = 2 * 3600  # A call with no end after this long is not shown as running.
+TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
+NOTICE = "Notice: "  # Marks a Needs you line that the hook wrote for a question.
+STATUS_EVENTS = ("UserPromptSubmit", "Stop", "Notification", "SessionEnd", "PermissionRequest",
+                 "PreToolUse", "PostToolUse", "PostToolUseFailure")
+AGENT_TOOLS = ("Agent", "Task", "SendMessage")
+REGISTRY = Path.home() / ".claude" / "agent-sessions-folders.txt"
+TAIL_BYTES = 1024 * 1024  # Claude Code writes the session name again near the end of the transcript.
+
+
+def sessions_dir(project):
+    if os.environ.get("SESSIONS_DIR"):
+        return Path(os.environ["SESSIONS_DIR"]).expanduser()
+    vault = Path(os.path.normpath(Path(project, os.environ.get("VAULT_DIR", "../vault"))))
+    if (vault / "Agent").is_dir():
+        return vault / "Agent" / "sessions"
+    return Path.home() / ".claude" / "agent-sessions"  # Not ~/.claude/sessions: Claude Code uses it.
+
+
+def known_folders():
+    """Return the sessions folders that the hooks wrote to."""
+    return REGISTRY.read_text().splitlines() if REGISTRY.exists() else []
+
+
+def register(folder):
+    folder = str(folder.resolve())
+    if folder not in known_folders():
+        with REGISTRY.open("a") as file:
+            file.write(folder + "\n")
+
+
+def session_path(project, branch=""):
+    project = Path(project).resolve()
+    folder = sessions_dir(project)
+    branch = branch or git_branch(project)
+    if not branch:  # A folder that holds more than one repository: use its newest session.
+        found = sorted(folder.glob(f"{project.name}--*.md"), key=lambda path: path.stat().st_mtime)
+        return found[-1] if found else folder / f"{project.name}--session.md"
+    return folder / f"{project.name}--{branch.replace('/', '-')}.md"
+
+
+def git_branch(project):
+    result = subprocess.run(["git", "-C", str(project), "branch", "--show-current"],
+                            capture_output=True, text=True)
+    return result.stdout.strip()
+
+
+# Log: one row for each hook event. Fields: time | event | call id | agent | text | more
+# Events: prompt, start (an agent call), resume (a SendMessage), launch (the call runs on
+# in the background: the agent field has the agent id), end, and skill (a skill load: the call
+# id of an agent call for a skill that its agent file preloads). In a subagent, more is
+# "from <agent type> @<agent id>". The end row and the launch row of an agent call have one more
+# field: the model that ran the call.
+
+
+def read_log(path):
+    if not path.exists():
+        return []
+    return [line.rstrip("\n").split(" | ") for line in path.open() if line.strip()]
+
+
+def open_calls(rows):
+    """Return the start and resume rows that have no end row."""
+    ended = {row[2] for row in rows if row[1] == "end"}
+    return [row for row in rows if row[1] in ("start", "resume") and row[2] not in ended]
+
+
+def row_time(row):
+    return time.mktime(time.strptime(row[0], TIME_FORMAT))
+
+
+def handle_hook(event):
+    if event.get("prompt", "").startswith("<task-notification>"):
+        return  # Claude Code sends the result of a background agent as a prompt. The user did not write it.
+    project = os.environ.get("CLAUDE_PROJECT_DIR") or event.get("cwd", ".")
+    path = session_path(project)
+    title = f"{Path(project).resolve().name} / {git_branch(project) or 'no branch'}"
+    move_placeholders(path, event.get("session_id", ""), title)
+    if event.get("hook_event_name") in STATUS_EVENTS:
+        update_status(path, event, title)
+    if path.exists():
+        register(path.parent)
+        log = path.with_suffix(".log")
+        with log.open("a") as file:
+            for row in log_rows(event, read_log(log), project):
+                file.write(" | ".join([time.strftime(TIME_FORMAT)] + [clean(f) for f in row]) + "\n")
+
+
+# Session file: the hooks keep the header current. The auditor adds a "## State" section.
+
+
+def update_status(path, event, title):
+    """Set Status and Needs you from a main session event. Make the file at the first prompt."""
+    name = event["hook_event_name"]
+    if not path.exists():
+        if name != "UserPromptSubmit":
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"# {title}\nStatus: working\nGoal: {clean(event.get('prompt', ''))}\nNeeds you: none\n")
+    text = path.read_text()
+    header, by_auditor = read_header(text), "## State" in text
+    status, needs = header.get("status", "").lower(), header.get("needs you", "none")
+    changes = {"Session": event.get("session_id", "")}
+    if name == "UserPromptSubmit" and not (by_auditor and status == "done"):
+        changes.update({"Status": "working", "Needs you": "none"})
+    if name in ("UserPromptSubmit", "Stop") and session_name(event.get("transcript_path")):
+        changes["Name"] = clean(session_name(event["transcript_path"]))
+    if name == "Stop" and status == "working":
+        changes["Status"] = "waiting for you"
+    if name == "Stop" and needs.startswith(NOTICE):
+        changes["Needs you"] = "none"
+    who, asked = event.get("agent_type") or "main", question(event)
+    if asked and status == "working":
+        changes.update({"Status": "waiting for you", "Needs you": f"{NOTICE}{who} asks: {clean(asked)}"})
+    if name in ("PostToolUse", "PostToolUseFailure") and needs.startswith(f"{NOTICE}{who} asks: "):
+        changes.update({"Status": "working", "Needs you": "none"})  # The agent that asked runs again.
+    if name == "SessionEnd" and not by_auditor:
+        changes.update({"Status": "done", "Needs you": "none"})
+    if name == "SessionEnd" and by_auditor and status == "working":
+        changes.update({"Status": "waiting for you", "Needs you": "The session ended. Say continue in a new session."})
+    write_header(path, changes)
+
+
+def session_name(transcript):
+    """Return the session name from the end of the transcript: the /rename name, else the name that
+    Claude Code made. Return "" if the session has no name yet."""
+    if not transcript or not Path(transcript).is_file():
+        return ""
+    with open(transcript, "rb") as file:
+        file.seek(max(0, file.seek(0, 2) - TAIL_BYTES))
+        lines = file.read().decode("utf-8", "replace").splitlines()
+    names = {}
+    for line in (line for line in lines if '"custom-title"' in line or '"ai-title"' in line):
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue  # The first line of the tail can be a part of a line.
+        names[entry.get("type")] = entry.get("customTitle") or entry.get("aiTitle") or ""
+    return names.get("custom-title") or names.get("ai-title", "")
+
+
+def question(event):
+    """Return the question that a hook event asks the user, or "" if it asks none."""
+    name, tool_input = event["hook_event_name"], event.get("tool_input") or {}
+    if name == "Notification":
+        return event.get("message", "")
+    if name == "PermissionRequest":
+        detail = tool_input.get("command") or tool_input.get("file_path") or tool_input.get("description", "")
+        return f"allow {event.get('tool_name')}? {detail}"
+    if name == "PreToolUse" and event.get("tool_name") == "AskUserQuestion":
+        return ((tool_input.get("questions") or [{}])[0]).get("question", "")
+    return ""
+
+
+def move_placeholders(path, session_id, title):
+    """Move the file that the hook made for this session on an earlier branch into this file."""
+    if not session_id:
+        return
+    project = path.name.split("--")[0]
+    for old in path.parent.glob(f"{project}--*.md"):
+        text = old.read_text()
+        if old == path or f"Session: {session_id}\n" not in text or "## State" in text:
+            continue
+        old_log, log = old.with_suffix(".log"), path.with_suffix(".log")
+        if old_log.exists():
+            log.write_text(old_log.read_text() + (log.read_text() if log.exists() else ""))
+            old_log.unlink()
+        if path.exists():
+            old.unlink()
+        else:
+            path.write_text(f"# {title}\n" + text.split("\n", 1)[1])
+            old.unlink()
+
+
+def read_header(text):
+    """Return the "Key: value" lines above the first section, with lower-case keys."""
+    header = {}
+    for line in text.splitlines()[1:]:
+        if line.startswith("## "):
+            break
+        key, _, value = line.partition(":")
+        header[key.strip().lower()] = value.strip()
+    return header
+
+
+def write_header(path, changes):
+    """Set "Key: value" lines above the first section. Add a key that is not there."""
+    lines = path.read_text().splitlines()
+    end = next((i for i, line in enumerate(lines) if line.startswith("## ")), len(lines))
+    for key, value in changes.items():
+        index = next((i for i in range(1, end) if lines[i].lower().startswith(key.lower() + ":")), None)
+        if index is None:
+            index = max(i for i in range(end) if lines[i].strip()) + 1
+            lines.insert(index, "")
+            end += 1
+        lines[index] = f"{key}: {value}"
+    text = "\n".join(lines) + "\n"
+    if text != path.read_text():
+        path.write_text(text)
+
+
+def log_rows(event, rows, project):
+    """Return the log rows of one hook event: none, one, or an end row for each open call."""
+    if event.get("hook_event_name") == "SessionEnd":
+        return [["end", row[2], call_agent(rows, row[2]), "stopped", "the session ended"] for row in open_calls(rows)]
+    row = call_row(event, rows, project)
+    if row and row[0] == "start":
+        agent = (event.get("tool_input") or {}).get("subagent_type", "general-purpose")
+        return [row] + [["skill", row[1], skill, "preloaded", ""] for skill in preloaded_skills(project, agent)]
+    return [row] if row else []
+
+
+def call_row(event, rows, project):
+    """Return the log fields of one hook event, or None. Rows link to a call only by exact ids."""
+    name, tool = event.get("hook_event_name"), event.get("tool_name")
+    tool_input = event.get("tool_input") or {}
+    call_id = "#" + event.get("tool_use_id", "")[-6:]
+    caller = f"from {event['agent_type']} @{event.get('agent_id', '')}" if event.get("agent_type") else ""
+    if name == "UserPromptSubmit":
+        return ["prompt", "-", "you", event.get("prompt", ""), ""]
+    if name == "PreToolUse" and tool in ("Agent", "Task"):
+        agent = tool_input.get("subagent_type", "general-purpose")
+        return ["start", call_id, agent_label(project, agent, tool_input),
+                tool_input.get("description", ""), caller]
+    if name == "PreToolUse" and tool == "SendMessage":
+        agent_id = tool_input.get("to", "")
+        text = tool_input.get("summary") or tool_input.get("message", "")
+        return ["resume", call_id, f"{agent_name(rows, agent_id)} @{agent_id}", text, caller]
+    if name == "PreToolUse" and tool == "Skill":
+        return ["skill", call_id, tool_input.get("skill", ""), tool_input.get("args", ""), caller]
+    if name == "PostToolUse" and tool in AGENT_TOOLS:
+        return result_row(event, rows, call_id)
+    if name == "PostToolUseFailure" and tool in AGENT_TOOLS:
+        return ["end", call_id, "-", "failed", first_line(event.get("error"))]
+    if name == "SubagentStop":
+        agent_id = event.get("agent_id", "")
+        call = launched_call(rows, agent_id)
+        if call:  # No launch row: the call ran in the foreground, and its PostToolUse writes the end.
+            run = f"run {duration(time.time() - row_time(call))}"
+            return ["end", call[2], f"{event.get('agent_type', '')} @{agent_id}", run,
+                    first_line(event.get("last_assistant_message"))]
+    return None
+
+
+def result_row(event, rows, call_id):
+    """Return the end row of a call that is done, or the launch row of a call that runs on."""
+    response = event.get("tool_response") or {}
+    agent_id = response.get("agentId") or response.get("resumedAgentId")
+    label = f"{response.get('agentType') or call_agent(rows, call_id)} @{agent_id}"
+    if response.get("status") == "completed":
+        run = f"run {duration(response.get('totalDurationMs', 0) / 1000)}"
+        return ["end", call_id, label, run, first_line(response.get("content")), response.get("resolvedModel", "")]
+    if agent_id:
+        return ["launch", call_id, label, "", "", response.get("resolvedModel", "")]
+    return ["end", call_id, "-", "sent", ""]  # The message went to a session, not to a subagent.
+
+
+def call_agent(rows, call_id):
+    """Return the agent type of the start or resume row of a call."""
+    row = next((row for row in rows if row[2] == call_id), None)
+    return row[3].split(" (")[0].split(" @")[0] if row else "agent"
+
+
+def launched_call(rows, agent_id):
+    """Return the oldest launch row of this agent that has no end row."""
+    ended = {row[2] for row in rows if row[1] == "end"}
+    return next((row for row in rows if row[1] == "launch" and row[3].endswith("@" + agent_id)
+                 and row[2] not in ended), None)
+
+
+def first_line(content):
+    """Return the first line of a result that has more than one word. Skip a heading such as "**Answer**"."""
+    if isinstance(content, list):
+        content = "\n".join(block.get("text", "") for block in content if isinstance(block, dict))
+    lines = [line.strip(" #*_:") for line in str(content or "").splitlines() if line.strip(" #*_:")]
+    return next((line for line in lines if " " in line), lines[0] if lines else "")
+
+
+def agent_label(project, agent, tool_input):
+    """Return "agent (model:effort)", from the call or else from the agent file."""
+    settings = agent_settings(project, agent)
+    model = tool_input.get("model") or settings.get("model", "default")
+    effort = tool_input.get("effort") or settings.get("effort", "default")
+    return f"{agent} ({model}:{effort})"
+
+
+def agent_frontmatter(project, agent):
+    """Return the frontmatter lines of the agent file, from the project or else from ~/.claude."""
+    for folder in (Path(project, ".claude"), Path.home() / ".claude"):
+        path = folder / "agents" / f"{agent}.md"
+        if path.exists():
+            return path.read_text().split("---")[1].splitlines()
+    return []
+
+
+def agent_settings(project, agent):
+    pairs = (line.split(":", 1) for line in agent_frontmatter(project, agent) if ":" in line)
+    return {key.strip(): value.strip() for key, value in pairs}
+
+
+def preloaded_skills(project, agent):
+    """Return the skills of the agent file: "skills: a, b", or one "- name" line for each skill."""
+    skills, inside = [], False
+    for line in agent_frontmatter(project, agent):
+        if line.startswith("skills:"):
+            inside = True
+            skills += [name.strip() for name in line[7:].strip(" []").split(",") if name.strip()]
+        elif inside and line.strip().startswith("- "):
+            skills.append(line.strip()[2:].strip())
+        elif line.strip():
+            inside = False
+    return skills
+
+
+def agent_name(rows, agent_id):
+    """Return the agent type of an earlier row of this agent id."""
+    for row in reversed(rows):
+        if row[3].endswith("@" + agent_id):
+            return row[3].split(" @")[0]
+    return "agent"
+
+
+def clean(text):
+    return " ".join(str(text).split()).replace("|", "/")[:100]
+
+
+# Display
+
+
+def display_folders():
+    """Return the folder of this directory and the folders that the hooks wrote to."""
+    folders = [sessions_dir(Path.cwd())]
+    if not os.environ.get("SESSIONS_DIR"):
+        folders += [Path(line) for line in known_folders()]
+    unique = {}
+    for folder in folders:
+        if folder.is_dir():
+            unique.setdefault(folder.resolve(), folder)
+    return list(unique.values())
+
+
+def load_sessions(include_done):
+    """Return the folders, all sessions, and the sessions to show, the most urgent first."""
+    folders, every = display_folders(), []
+    for path in (path for folder in folders for path in sorted(folder.glob("*.md"))):
+        try:
+            every.append(read_session(path))
+        except FileNotFoundError:
+            continue  # A hook moved the file after the glob.
+    shown = [s for s in every if include_done or s["status"] != "done"]
+    shown.sort(key=lambda s: (rank(s["status"]), -s["updated"]))
+    return folders, every, shown
+
+
+def render(include_done):
+    folders, every, sessions = load_sessions(include_done)
+    where = ", ".join(map(str, folders)) or str(sessions_dir(Path.cwd()))
+    if not sessions:
+        done = len(every)
+        hint = f" {done} done: add --all to see them." if done else " Run 'sessions.py check'."
+        return f"No open sessions in {where}.{hint}\n"
+    counts = Counter(s["status"] for s in sessions)
+    summary = ", ".join(f"{counts[status]} {status}" for status in sorted(counts, key=rank))
+    noun = "session" if len(sessions) == 1 else "sessions"
+    lines = [f"{len(sessions)} {noun} in {where}: {summary}", ""]
+    for session in sessions:
+        lines += session_lines(session) + [""]
+    return "\n".join(lines) + "\n"
+
+
+def watch(include_done, seconds):
+    """Draw the sessions again every few seconds, until the user presses Ctrl+C."""
+    try:
+        while True:
+            screen = render(include_done)
+            top = f"{time.strftime('%H:%M:%S')}  new view every {seconds}s, Ctrl+C to stop"
+            print(f"\033[H\033[J{top}\n\n{screen}", end="", flush=True)
+            time.sleep(seconds)
+    except KeyboardInterrupt:
+        print()
+
+
+def check():
+    """Print the facts that show why a session does not appear."""
+    project = Path.cwd()
+    print(f"Folder for this directory: {sessions_dir(project)}")
+    folders = known_folders()
+    print("Folders that the hooks wrote to:" + ("" if folders else " none. The hooks did not run on this computer."))
+    for folder in folders:
+        print(f"  {folder}: {len(list(Path(folder).glob('*.md')))} session files")
+    for settings in (project / ".claude" / "settings.json", Path.home() / ".claude" / "settings.json"):
+        found = settings.exists() and "sessions.py" in settings.read_text()
+        print(f"Hooks in {settings}: {'yes' if found else 'no'}")
+
+
+def read_session(path):
+    text = path.read_text()
+    lines, header = text.splitlines(), read_header(text)
+    log = path.with_suffix(".log")
+    return {
+        "path": path,
+        "text": text,
+        "title": lines[0].lstrip("# ") if lines else path.stem,
+        "status": header.get("status", "unknown").lower(),
+        "goal": header.get("goal", ""),
+        "name": header.get("name", ""),
+        "needs": header.get("needs you", "none"),
+        "rows": read_log(log),
+        "updated": max(p.stat().st_mtime for p in (path, log) if p.exists()),
+    }
+
+
+def session_lines(session):
+    status, rows = session["status"], session["rows"]
+    lines = [f"{session['title']:<36} {paint(f'{status.upper():<16}', status)} updated {clock(session['updated'])}",
+             f"  {'Name' if session['name'] else 'Goal':<10} {label(session)}"]
+    if session["needs"].lower() != "none":
+        lines.append(f"  {'Needs you':<10} {session['needs']}")
+    prompts = [row for row in rows if row[1] == "prompt"]
+    if len(prompts) > 1:
+        lines.append(f"  {'Asked':<10} {clock(row_time(prompts[-1]))} {prompts[-1][4]}")
+    running = [row for row in open_calls(rows) if time.time() - row_time(row) < OPEN_LIMIT]
+    for index, row in enumerate(running):
+        heading, caller = "Running" if index == 0 else "", f" ({row[5].split(' @')[0]})" if row[5:] and row[5] else ""
+        took = duration(time.time() - row_time(row))
+        lines.append(f"  {heading:<10} {row[3].split(' @')[0]} {row[4]}{caller}, {took}")
+    ends = [row for row in rows if row[1] == "end"]
+    if ends:
+        last = ends[-1]
+        outcome = f"done in {last[4][4:]}" if last[4].startswith("run ") else last[4]
+        lines.append(f"  {'Last':<10} {clock(row_time(last))} {last[3].split(' @')[0]} {outcome}: {last[5]}")
+    idle = time.time() - session["updated"]
+    if status == "working" and not running and idle > IDLE_WARNING:
+        lines.append(f"  {'Note':<10} no change for {duration(idle)}. Is the session still open?")
+    return lines
+
+
+def label(session):
+    """Return the session name, or the Goal if the session has no name yet."""
+    return session["name"] or session["goal"]
+
+
+def rank(status):
+    return STATUS_ORDER.index(status) if status in STATUS_ORDER else len(STATUS_ORDER)
+
+
+def duration(seconds):
+    seconds = int(seconds)
+    if seconds < 60:
+        return f"{seconds}s"
+    if seconds < 3600:
+        return f"{seconds // 60}m"
+    return f"{seconds // 3600}h{seconds % 3600 // 60:02d}m"
+
+
+def clock(timestamp):
+    today = time.strftime("%Y%m%d") == time.strftime("%Y%m%d", time.localtime(timestamp))
+    return time.strftime("%H:%M" if today else "%m-%d %H:%M", time.localtime(timestamp))
+
+
+def paint(text, status):
+    if not sys.stdout.isatty():
+        return text
+    return f"\033[{STATUS_COLORS.get(status, '0')}m{text}\033[0m"
+
+
+def main(args):
+    if args[:1] == ["hook"]:
+        handle_hook(json.load(sys.stdin))
+    elif args[:1] == ["path"]:
+        path = session_path(Path.cwd(), args[2] if args[1:2] == ["--branch"] else "")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        print(path)
+    elif args[:1] == ["check"]:
+        check()
+    elif args[:1] == ["tui"]:
+        try:
+            import sessions_tui
+        except ImportError as error:  # Python on Windows has no curses module.
+            sys.exit(f"{error}. On Windows, run: pip install windows-curses")
+        sessions_tui.main()
+    elif "--watch" in args:
+        after = args[args.index("--watch") + 1:][:1]
+        watch("--all" in args, int(after[0]) if after and after[0].isdigit() else 2)
+    else:
+        print(render("--all" in args), end="")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
