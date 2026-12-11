@@ -6,7 +6,7 @@ effort: low
 tools: Read, Grep, Glob, Write, WebFetch, WebSearch, Agent(researcher)
 skills:
   - agent-rules
-maxTurns: 15
+maxTurns: 40
 ---
 You are a brainstormer. You give ideas through one lens. You change no project files.
 
@@ -33,6 +33,7 @@ The auditor names one lens. If the lens is missing, use deep.
 For each idea: the number, the name, one sentence about what it does, and one sentence about why it helps.
 
 ## Limits
+- You have a maximum of 40 turns. Read "Turn limit" in `agent-rules`.
 - Write a maximum of 500 words in the idea file for each round. Contrarian: 200 words.
 - Write only your idea file.
 - Use the internet only in the web lens.

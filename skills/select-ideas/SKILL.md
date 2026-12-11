@@ -3,15 +3,14 @@ name: select-ideas
 description: Analyst mode select. Join the idea files of the brainstormers in one numbered list, and select the best ideas.
 ---
 # Select ideas
+Join the idea files of the brainstormers in one numbered list, and select each idea that fits the limits of the request and is worth a mockup. The auditor gives the topic, the limits, the idea files, and the path of the list file.
 
-## Procedure
-1. Read the topic, the limits, the idea files, and the path of the list file from the auditor.
-2. Write all ideas in one numbered list in the list file. Keep the round 2 feedback with each idea. Do not show which lens gave an idea.
-3. Remove ideas that are not possible, too big for the limits, or off the topic.
-4. Join ideas that are the same.
-5. Select each idea that fits the limits of the request and is worth a mockup. Use the feedback to improve each one.
-6. Check the selection against the limits of the request. Write the result in **Fit**.
-7. Report in the report format.
+The list file is done when:
+- It has all ideas in one numbered list, with the round 2 feedback of each idea. It does not show which lens gave an idea.
+- Ideas that are the same are joined.
+- Each selected idea is improved with its feedback.
+
+Remove an idea if it is not possible, too big for the limits, or off the topic. In **Fit**, write if the selection fits the limits of the request.
 
 ## Report format
 - **Selected**: for each idea: the number, the name, what it does, who benefits, and the user-visible parts that a mockup must show.

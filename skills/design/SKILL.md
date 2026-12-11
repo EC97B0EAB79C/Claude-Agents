@@ -3,15 +3,14 @@ name: design
 description: Analyst mode design. Design the structure and the tasks of a change, and write them to a plan file with a difficulty for each task.
 ---
 # Design
+Design the structure and the tasks of a change, and write them to the plan file. The auditor gives the goal, the approved idea or fault, the limits, the context files, and the plan path. Read the code that the work changes, and the code that uses it.
 
-## Procedure
-1. Read the goal, the approved idea or fault, the limits, the context files, and the plan path.
-2. Read the code that the work changes, and the code that uses it. Send the researcher for large searches.
-3. Design the structure: which files to add or change, and how the parts connect.
-4. Divide the work into tasks. Each task must give one commit that the project rules accept.
-5. Give each task a difficulty.
-6. Get the base commit with `git rev-parse HEAD`. Write the plan file in the plan format.
-7. Report in the report format.
+The plan is done when:
+- It names the files to add or change, and how the parts connect.
+- Each task gives one commit that the project rules accept.
+- Each task section holds all the facts for its task. The worker reads only its own section.
+- Each task has a difficulty.
+- The base commit is the output of `git rev-parse HEAD`.
 
 If the auditor names tasks of an existing plan to update, change only those tasks and the base commit.
 
@@ -22,8 +21,6 @@ If the auditor names tasks of an existing plan to update, change only those task
 - For a HARD task, write the exact signatures, the edge cases, and the test names in the task section. Then a sonnet worker can do it.
 
 ## Plan format
-Each task section is a full task for a worker. The worker reads only its own section, so put all the facts for the task in it.
-
 ```markdown
 Status: planned
 Base commit: (hash)
@@ -57,6 +54,6 @@ Repos: (the path of each repository)
 - **ESCALATE**: write this word only if the work is too hard for you.
 
 ## Limits
-- Write a maximum of 1200 words in the plan file.
+- Write a maximum of 250 words in each task section, and 300 words in the other sections. Why: a HARD task needs signatures, edge cases, and test names. The auditor reads only the Status, the Goal, and the headings, and each worker reads only its own section.
 - Do not write the code. Write the names and the signatures only.
 - Do not make a task that depends on a task that runs at the same time in the same repository.
