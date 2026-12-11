@@ -15,7 +15,7 @@ import sys
 import time
 from pathlib import Path
 
-SKIPPED_FOLDERS = {"Agent", "template", ".obsidian", ".trash"}
+SKIPPED_FOLDERS = {"Agent", "Daily", "template", ".obsidian", ".trash"}
 INDEX_HEADER = "Indexed:"
 
 

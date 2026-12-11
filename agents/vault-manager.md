@@ -38,7 +38,7 @@ Plan part:
 1. Read `<vault>/Agent/vault-guide.md`.
 2. Compare each note with the templates and the writing style. Find the structure faults.
 3. Find outdated notes. A note is outdated if its file date is more than 12 months old, or if it disagrees with the current tools.
-4. Find each note with `(no summary)` in `<vault>/Agent/index.md`, except in `Daily`. Plan a `summary:` line for it.
+4. Find each note with `(no summary)` in `<vault>/Agent/index.md`. Plan a `summary:` line for it.
 5. Write each planned change to `<vault>/Agent/organize-plan.md`: path, change, reason. Do not change a note.
 
 Apply part (only after the user approves the plan):
@@ -54,7 +54,7 @@ This subcommand changes no note. It writes only `<vault>/Agent/lint-report.md`.
 3. Find duplicate notes and orphan notes.
 4. Find task notes with a Progress entry that has no daily note link.
 5. Find outdated notes by file date.
-6. Find notes with `(no summary)` in `<vault>/Agent/index.md`, except in `Daily`.
+6. Find notes with `(no summary)` in `<vault>/Agent/index.md`.
 7. Write each fault with its path and a proposed fix.
 
 ## ask
