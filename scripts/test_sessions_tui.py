@@ -293,6 +293,16 @@ class MarksTest(unittest.TestCase):
         self.assertNotIn(" new ", "\n".join(screen_text(app, 120)))
         self.assertTrue(app.seen.path.exists())
 
+    def test_m_with_nothing_new_changes_no_mark_but_saves(self):
+        app = make_app(*SESSIONS)  # The last look is now: no session has a new row.
+        before = screen_text(app, 120)
+        app.handle("m")
+        self.assertEqual(app.new_count(), 0)
+        self.assertEqual(self.star_lines(app), [])
+        self.assertEqual([line for line in screen_text(app, 120) if "*" in line],
+                         [line for line in before if "*" in line])
+        self.assertTrue(app.seen.path.exists())
+
     def test_new_count_in_header(self):
         app = make_app(*SESSIONS, seen_ago=300)
         self.assertEqual(app.new_count(), 2)
@@ -442,9 +452,18 @@ class DigestViewTest(unittest.TestCase):
         text = "\n".join(screen_text(app, 40))
         self.assertIn("Digest", text)
         self.assertIn("1 needs you", text)
-        self.assertIn("same text: sessions.py digest", text)
+        self.assertIn("Also in a shell: sessions.py digest", text)
         app.handle("d")
         self.assertEqual(app.view, "list")
+
+    def test_digest_shows_stuck_and_only_digest_lines(self):
+        app = make_app(*SESSIONS, files={"#tests0": quiet_file(420)})
+        app.handle("d")
+        text = "\n".join(screen_text(app, 80))
+        self.assertIn("1 stuck", text)
+        self.assertIn("quiet 7m", text)
+        self.assertIn("Also in a shell: sessions.py digest", text)
+        self.assertNotIn("same text", text)
 
     def test_digest_enter_goes_to_waiting_session(self):
         app = make_app(SESSIONS[0], make_session("api-docs", "waiting for you", needs="Approve?"))

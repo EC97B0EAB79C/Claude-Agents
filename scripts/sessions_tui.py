@@ -633,7 +633,7 @@ def digest_view(app, width):
 
     body = [(line, "") for line in digest_lines(app.every, quiet_of, time.time(), min(width, DIGEST_WIDTH))]
     top = [([("Digest", "cyan bold"), (" " + time.strftime("%H:%M"), "dim")], "")]
-    note = [BLANK, ([("same text: sessions.py digest", "dim")], "")]
+    note = [BLANK, ([("Also in a shell: sessions.py digest", "dim")], "")]
     return top, body, None, note + key_bar(app, DIGEST_KEYS, width)
 
 
