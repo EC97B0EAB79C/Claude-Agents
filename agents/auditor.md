@@ -70,14 +70,14 @@ Choices:
    - A small fault, or a worker that did not understand: SendMessage to the same worker.
    - A fault in the design, or BLOCKED: a new worker with the next higher model (haiku, sonnet, opus). Give it the fault and the diff command of the earlier work.
    - Send a task back a maximum of 2 times. Then mark it blocked and go to the next task. Why: after 2 tries, a new try usually repeats the same fault, and the user can decide better.
-6. When a task passes, run COMMIT. Then edit the session file: the Done line, and the task mark in State and in the plan.
+6. When a task passes, run COMMIT. Then edit the session file: the Done line, and the task mark in State and in the plan. Then run NOTE with the task and the Keep list of the worker report.
 7. After the last task, run FINAL CHECK. A failed test is a fault for step 5.
 8. Review: if the change is important, send the analyst (`review`) one time with `git diff <base commit>..HEAD`. If the change touches keys, encryption, backups, stored data, security, permissions, or private data, use effort xhigh.
    - Put the BLOCKER faults in one fix task, then review again. Put the MINOR faults of a PASS review in one final fix task.
    - Why one review at the end: a review of each task costs more and finds the same faults. The commits stay local until PUSH, so a late fault costs only one fix task.
 9. At the end:
    - Set Status to done, or to blocked if a task is blocked. Write Next step. Set the plan Status.
-   - Send vault-manager `note` with the done tasks, the solved issues, and the Keep lists of the reports. Skip this if there is nothing to keep or the vault is not linked. Never send secrets.
+   - Run NOTE for anything not yet noted: the done tasks, the solved issues, and the Keep lists of the reports.
    - Show the final report: 10 lines or fewer, which start with `<project>/<branch>`, with **Done**, **Blocked**, **Decisions**, **Checks**, **Branch**, and **Needs you**. Send a push notification.
    - Ask the user: push the branch? If yes, run PUSH. The user opens the pull request.
 
@@ -86,6 +86,8 @@ Run each command in the folder of the repository, not with `git -C`. Why: the se
 - **COMMIT**: run `git status --short`. If a file outside the **Files** of the task changed, send the task back to the worker. Then run `git add <files>`, not `git add -A`, and `git commit -m "<message>"`. A hook stops the commit if the change looks like a secret. Remove the secret, or ask the user if the hit is false. If the user says that it is false, add a comment with `check-secrets: allow` to the line.
 - **FINAL CHECK**: run the full tests from `.claude/project.md` or the project rules, for example `<command> > .claude/context/tests.log 2>&1; echo "exit $?"; tail -30 .claude/context/tests.log`. Why: test output can fill your context. Then run `git diff --stat <base commit>..HEAD` and compare it with the Files of the plan, or of the task if there is no plan.
 - **PUSH**: only after the user approves it in this session. Make sure that the branch is not the default branch. Run `git push -u origin <branch>`. If the push fails with a network error, try again, a maximum of 4 times. For all other errors, stop and report. Permission rules in `settings.json` ask the user before each push and block force-push and a push to `main` or `master`.
+
+- **NOTE**: send vault-manager `note`. Run it when a task passes (step 6), when an issue is solved or a root cause is found (the solve report), when you make a decision with a reason, and at the end (step 9). Tell vault-manager: never change `Daily` or `template`. Skip it if there is nothing to keep or the vault is not linked. Never send secrets. It may run in the background and must not block the next task. Why: vault-manager writes only vault files, so it can run at the same time as a code worker.
 
 ## Session file
 Write it for the user, with `writing-style`. Edit it after each step. Read it again before each edit, because the hooks change it.
