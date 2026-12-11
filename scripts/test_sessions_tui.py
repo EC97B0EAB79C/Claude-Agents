@@ -500,3 +500,75 @@ class RefreshTest(unittest.TestCase):
             text = "\n".join(screen_text(app, 120))
         self.assertEqual((joins.call_count, reads.call_count), (len(SESSIONS), 1))
         self.assertIn("run integration tests", text)
+
+
+class DeleteSessionTest(unittest.TestCase):
+    def setUp(self):
+        self.folder = Path(tempfile.mkdtemp(dir=TEMP_DIR.name))
+        self.seen_path = self.folder.parent / f"seen-{time.time_ns()}.json"
+
+    def make_files(self, name, status):
+        markdown = self.folder / f"{name}.md"
+        markdown.write_text(f"# {name}\n\nStatus: {status}\n")
+        markdown.with_suffix(".log").write_text("")
+        return markdown
+
+    def make_app(self, folder=None):
+        folder = folder or self.folder
+
+        def load(include_done, order):
+            every = [sessions.read_session(path) for path in sorted(folder.glob("*.md"))]
+            return [folder], every, every
+        app = sessions_tui.App(load, SeenState(self.seen_path, time.time()), StubFinder())
+        app.reload()
+        return app
+
+    def test_y_deletes_files_and_seen_entry(self):
+        markdown = self.make_files("alpha", "done")
+        app = self.make_app()
+        app.mark_seen(markdown)
+        app.handle("x")
+        self.assertIn("Delete alpha? y/n", "".join(text for text, _ in sessions_tui.key_bar(app, [], 120)[0][0]))
+        app.handle("y")
+        self.assertFalse(markdown.exists() or markdown.with_suffix(".log").exists())
+        self.assertEqual(app.sessions, [])
+        self.assertNotIn(os.path.realpath(markdown), json.loads(self.seen_path.read_text())["sessions"])
+
+    def test_other_keys_keep_files(self):
+        markdown = self.make_files("alpha", "done")
+        app = self.make_app()
+        for key in ("n", "x"):
+            app.handle("x")
+            app.handle(key if key == "n" else "\n")
+            self.assertTrue(markdown.exists() and markdown.with_suffix(".log").exists())
+
+    def test_running_session_refused(self):
+        markdown = self.make_files("alpha", "working")
+        app = self.make_app()
+        app.handle("x")
+        self.assertIsNone(app.deleting)
+        self.assertIn("running", app.notice)
+        app.handle("y")
+        self.assertTrue(markdown.exists())
+
+    def test_orphan_without_log_deleted_and_cursor_valid(self):
+        self.make_files("alpha", "done")
+        orphan = self.make_files("beta", "done")
+        orphan.with_suffix(".log").unlink()
+        app = self.make_app()
+        app.selected = 1
+        app.handle("x")
+        app.handle("y")
+        self.assertFalse(orphan.exists())
+        self.assertEqual((len(app.sessions), app.selected), (1, 0))
+
+    def test_path_outside_sessions_folder_refused(self):
+        other = Path(tempfile.mkdtemp(dir=TEMP_DIR.name))
+        outside = other / "alpha.md"
+        outside.write_text("# alpha\n\nStatus: done\n")
+        app = self.make_app(other)
+        app.folders = [self.folder]
+        app.handle("x")
+        app.handle("y")
+        self.assertTrue(outside.exists())
+        self.assertIn("outside", app.notice)

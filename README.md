@@ -135,6 +135,7 @@ The meters at the top show the sessions by status, the agent calls of today, and
 | ↑ ↓, j k, Page Up, Page Down | Select a session. In the detail view, scroll. |
 | Enter | Open the detail view of the selected session, and mark its session as seen. |
 | m | Mark all sessions as seen: removes all `*` marks and the count in the header. In the list only. |
+| x | Delete the selected session: the `.md` file and its `.log` file, and its entry in the seen file. The key bar asks `Delete <name>? y/n`, and only y deletes. A session that runs (Status working, not stale) is refused with a message. Only files in the sessions folder are removed. In the list only. |
 | t | Show all agent calls since the last prompt, or only the running agents. |
 | Tab | Go between the Summary and Log tabs. |
 | g | Show the running agents of all sessions, or go back to the list. In the running agents view, Enter shows the session of the selected agent in the list, / searches the agent, the task, and the session, and q stops the script. In the detail view, g does nothing. |

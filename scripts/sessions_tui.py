@@ -45,7 +45,8 @@ SHORT_LABELS = {"All/running agents": "Agents", "Done/exited": "Done", "Summary/
 DETAIL_KEYS = [("Tab", "Summary/Log"), ("↑↓", "Scroll"), ("q", "Back")]
 INBOX_KEYS = [("Enter", "Go to session"), ("n", "Back"), ("↑↓", "Move"), ("q", "Quit")]
 # The list has keys that the key bar cannot show in 40 columns, so "?" opens this overlay.
-HELP_KEYS = [("↑↓ j k", "Select, or scroll"), ("Enter", "Open detail, and mark its session seen"), ("m", "Mark all seen"), ("t", "All calls or running"),
+HELP_KEYS = [("↑↓ j k", "Select, or scroll"), ("Enter", "Open detail, and mark its session seen"), ("m", "Mark all seen"),
+             ("x", "Delete the selected session, after y to confirm; not while it runs"), ("t", "All calls or running"),
              ("Tab", "Summary or Log"), ("g", "Running agents"), ("n", "Waiting inbox"), ("d", "Digest for a phone"), ("/", "Search"),
              ("f", "Filter by status"), ("s", "Change order"), ("a", "Show done, exited"), ("?", "This help"),
              ("Esc q", "Back, or quit"),
@@ -315,6 +316,8 @@ def key_labels(keys, width):
 def key_bar(app, keys, width):
     if app.typing:
         return [([("Search: ", "cyan bold"), (app.query + "▏", "")], "")]
+    if app.deleting or app.notice:
+        return [([(f"Delete {app.deleting['title']}? y/n" if app.deleting else app.notice, "yellow bold")], "")]
     segments = [part for key, label in key_labels(keys, width)
                 for part in ((key, KEY), (f" {label}  " if label else "  ", ""))]
     return [(segments + [(", ".join(filter(None, key_notes(app))), "yellow")], "")]
@@ -692,6 +695,9 @@ class App:
         self.tools = {}  # session path -> the result of tools_of, until the next reload
         self.seen = seen or SeenState(SEEN_FILE, time.time())
         self.view, self.tab, self.selected, self.first = "list", "summary", 0, 0
+        self.folders = []  # The sessions folders of the last load: the only places where a delete may remove files.
+        self.deleting = None  # The session that waits for y or n.
+        self.notice = ""  # A short message for the key bar until the next key.
         self.help = False  # The help overlay: it shows over any view and the next key closes it.
         self.inbox_selected = 0
         self.agent_selected = 0  # The agents view has its own index: its rows are agents, not sessions.
@@ -707,7 +713,7 @@ class App:
     def reload(self, keep=None):
         """Read the session files again. Keep the same session selected, or select the session at path keep."""
         path = keep or (self.sessions[self.selected]["path"] if self.sessions else None)
-        _, every, shown = self.load_sessions(self.show_done, self.sort_order)
+        self.folders, every, shown = self.load_sessions(self.show_done, self.sort_order)
         self.every = with_calls(every)
         by_path = {session["path"]: session for session in self.every}
         self.sessions = [by_path[session["path"]] for session in shown if self.matches(session)]
@@ -789,7 +795,10 @@ class App:
 
     def handle(self, key):
         """Change the state for one key. Return False to quit."""
-        if self.help:
+        self.notice = ""
+        if self.deleting:
+            self.finish_delete(key)
+        elif self.help:
             self.help = False
         elif self.typing:
             self.type_search(key)
@@ -816,6 +825,8 @@ class App:
             self.show("detail")
         elif key == "m" and self.view in ("list", "digest"):
             self.mark_seen()
+        elif key == "x" and self.view == "list" and self.sessions:
+            self.ask_delete(self.sessions[self.selected])
         elif key == "g" and self.view in ("list", "agents"):
             self.show("list" if self.view == "agents" else "agents")
         elif key == "n" and self.view != "detail":
@@ -837,6 +848,31 @@ class App:
         elif key == "a":
             self.show_done = not self.show_done
         return True
+
+    def ask_delete(self, session):
+        if session["status"] == "working":
+            self.notice = f"{session['title']} is running: not deleted."
+        else:
+            self.deleting = session
+
+    def finish_delete(self, key):
+        """Delete the asked session only for y. The session files are the .md and the .log beside it."""
+        session, self.deleting = self.deleting, None
+        if key != "y":
+            return
+        markdown = session["path"]
+        files = [markdown, markdown.with_suffix(".log")]
+        folders = {os.path.realpath(folder) for folder in self.folders}
+        if any(os.path.dirname(os.path.realpath(file)) not in folders for file in files):
+            self.notice = f"{session['title']} is outside the sessions folder: not deleted."
+            return
+        for file in files:
+            try:
+                os.remove(os.path.realpath(file))
+            except FileNotFoundError:
+                pass  # An orphan row has no log, or a hook already removed a file.
+        self.seen.save()  # It drops the entries of files that no longer exist.
+        self.reload()
 
     def show(self, view):
         if "agents" in (self.view, view):
