@@ -247,6 +247,20 @@ class InboxViewTest(unittest.TestCase):
         self.assertFalse(app.help)
 
 
+class FinishedAgentTest(unittest.TestCase):
+    def session(self):
+        rows = [[stamp(300), "start", "#a", "worker (sonnet)", "old task", ""],
+                [stamp(250), "end", "#a", "worker @a1", "run 50s", "ok"],
+                [stamp(100), "prompt", "-", "-", "next question"]]
+        return {"title": "t", "rows": rows, "path": Path(TEMP_DIR.name) / "finished.md"}
+
+    def test_unseen_finished_agent_stays_until_session_is_marked(self):
+        session, state = self.session(), SeenState(Path(TEMP_DIR.name) / "finished-seen.json", time.time() - 400)
+        self.assertEqual(len(sessions_tui.turn_nodes(session, state.seen_time(session["path"]))), 1)
+        state.mark_session(session["path"], time.time())
+        self.assertEqual(sessions_tui.turn_nodes(session, state.seen_time(session["path"])), [])
+
+
 class MarksTest(unittest.TestCase):
     """The SESSIONS rows are 1260, 180, 360, and 120 seconds old, so a last look 300 seconds ago leaves 2 new rows."""
 

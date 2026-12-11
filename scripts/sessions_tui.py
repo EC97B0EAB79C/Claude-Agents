@@ -66,12 +66,13 @@ BLANK = ([], "")
 # Data from the session files
 
 
-def turn_nodes(session):
-    """Return the calls and skills since the last prompt, and older calls that still run, oldest first."""
+def turn_nodes(session, seen_time=float("inf")):
+    """Return the calls and skills since the last prompt, older calls that still run, and older calls that
+    ended after seen_time (finished agents that the user did not read yet), oldest first."""
     rows = session["rows"]
     prompts = [sessions.row_time(row) for row in rows if row[1] == "prompt"]
     since = prompts[-1] if prompts else 0
-    calls = [call for call in calls_of(session) if call["start"] >= since or is_running(call)]
+    calls = [call for call in calls_of(session) if call["start"] >= since or is_running(call) or (call["end"] or 0) > seen_time]
     shown = {call["id"] for call in calls}
     skills = [skill for skill in skill_loads(rows) if skill["start"] >= since or skill["call"] in shown]
     return sorted(calls + skills, key=lambda node: node["start"])
@@ -395,11 +396,12 @@ def list_body(app, session_lines, width):
 
 
 def tree_lines(session, running_only, seen_time, quiet, tools, width):
-    """Return one line for each agent call and skill load since the last prompt, and a tool line under each
+    """Return one line for each agent call and skill load since the last prompt, each call that ended
+    unseen, and a tool line under each
     running call that has a tool in tools. quiet is {call id: quiet seconds} and tools is
     {call id: (tool name, argument, seconds)} of the session."""
     lines = []
-    for prefix, node in call_tree(turn_nodes(session), running_only):
+    for prefix, node in call_tree(turn_nodes(session, seen_time), running_only):
         lines.append(([new_mark(node_is_new(node, seen_time)), node_badge(node), (" " + prefix, "dim")]
                       + node_segments(node, quiet.get(node.get("id"))), ""))
         if node.get("id") in tools and is_running(node):
