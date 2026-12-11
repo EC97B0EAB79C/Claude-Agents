@@ -678,6 +678,39 @@ def check_old_log_without_ask(root, failures):
     expect("old_log_without_ask", actual, (3, [], "Notice: main asks: allow Bash? ls", []), failures)
 
 
+def check_stop_with_background_work(root, failures):
+    """A Stop while a background task or a cron runs keeps the session working, as a list or a dict."""
+    env = make_env(root / "background")
+    session_file = Path(env["SESSIONS_DIR"]) / "project--session.md"
+    shown = []
+    send(env, PROMPT)
+    for payload in ({"background_tasks": [{"id": "b1"}]}, {"background_tasks": {"b1": "running"}},
+                    {"session_crons": [{"id": "c1"}]}, {"background_tasks": [], "session_crons": []}):
+        send(env, PROMPT)
+        send(env, {"hook_event_name": "Stop", "last_assistant_message": "Waiting for CI.", **payload})
+        shown.append(header_value(session_file, "Status"))
+    expect("stop_with_background_work_keeps_working", shown, ["working", "working", "working", "done"], failures)
+
+
+def check_one_file_for_one_session(root, failures):
+    """The hook writes the file with its session id, also in a folder with another name, and never sets done
+    in a file with a State section. `path` gives that file too."""
+    env = make_env(root / "linked")
+    sessions_folder = Path(env["SESSIONS_DIR"])
+    auditor_file = sessions_folder / "Other--branch.md"
+    write_session_file(auditor_file, SESSION_ID, "waiting for you", "\n## State\n- Route: worker\n")
+    send(env, PROMPT)
+    seen = [header_value(auditor_file, "Status")]
+    send(env, {"hook_event_name": "Stop", "last_assistant_message": "All finished."})
+    seen += [header_value(auditor_file, "Status"), sorted(file.name for file in sessions_folder.glob("*.md"))]
+    result = subprocess.run([sys.executable, str(SESSIONS_SCRIPT), "path", "--branch", "branch"],
+                            env={**env, "CLAUDE_CODE_SESSION_ID": SESSION_ID}, cwd=env["CLAUDE_PROJECT_DIR"],
+                            capture_output=True, text=True, timeout=30)
+    seen.append(result.stdout.strip())
+    expect("one_file_for_one_session", seen,
+           ["working", "waiting for you", ["Other--branch.md"], str(auditor_file)], failures)
+
+
 def check_cases(root, failures):
     env = make_env(root / "cases")
     session_file = Path(env["SESSIONS_DIR"]) / "project--session.md"
@@ -704,7 +737,8 @@ def main() -> int:
               check_sort_orders, check_heartbeat, check_ask_rows, check_old_log_without_ask, check_branch_change,
               check_notification_asks, check_same_type_asks, check_idle_notice, check_new_session_in_old_file,
               check_done_auditor_prompt, check_second_session, check_detached_head, check_lock_busy,
-              check_lock_fallbacks, check_atomic_write]
+              check_lock_fallbacks, check_atomic_write, check_stop_with_background_work,
+              check_one_file_for_one_session]
     try:
         for check in checks:
             guarded(check, root, failures)

@@ -6,6 +6,11 @@ Each session has two files in the sessions folder:
   <project>--<branch>.log  one line for each prompt and each agent call
 The branch is "detached" for a detached HEAD. If another session that still runs owns the file of the
 branch, a second session gets <project>--<branch>--<first 8 characters of its session id>.md.
+One session has one file: a hook event whose session id is the Session line of an existing session file
+(the hook folder may differ from the auditor folder) writes that file; with two such files, the one with
+a State section wins. `path` gives that file too, or adds the Session line to the file that it prints.
+A hook never sets done in a file with a State section, and a plain session stays working at a Stop while
+a background task or a cron runs.
 The hooks make the session file at the first prompt and keep Status current. The auditor
 writes the Done and Decisions sections. The sessions folder is $SESSIONS_DIR, else
 <vault>/Agent/sessions if the vault is linked, else ~/.claude/agent-sessions.
@@ -106,6 +111,32 @@ def session_path(project, branch, session_id=""):
     return shared
 
 
+def file_of_session(session_id, *folders):
+    """Return the session file that has this session id in its Session line, or None. A file with a State
+    section wins, so that the hooks and the auditor write one file. The folders are the first one, and then
+    the folders that the hooks know: the hook folder and the auditor folder can have other sessions folders."""
+    if not session_id:
+        return None
+    found = []
+    for folder in dict.fromkeys([Path(name) for name in (*folders, *known_folders())]):
+        for path in folder.glob("*.md"):
+            with contextlib.suppress(OSError):
+                text = path.read_text()
+                if read_header(text).get("session") == session_id:
+                    found.append((path, "## State" in text))
+    return max(found, key=lambda item: item[1], default=(None,))[0]
+
+
+def linked_file(session_id, project, computed):
+    """Return the file of this session that the hook must write in place of the computed file, or None. A file of
+    the same project without a State section is an earlier branch: move_placeholders moves it, so it stays out."""
+    found = file_of_session(session_id, sessions_dir(project))
+    if found is None or found == computed:
+        return None
+    same_project_placeholder = found.name.split("--")[0] == computed.name.split("--")[0] and "## State" not in found.read_text()
+    return None if same_project_placeholder else found
+
+
 def owned_by_other(path, session_id):
     """Say if another session that still runs writes the session file: it works, or it waits for the user.
     A session that ended clears its Session line, and a working session with no event for STALE_AFTER
@@ -204,7 +235,9 @@ def handle_hook(event):
     except GitFailed as error:
         hook_log_once("git", "", str(error))
         return  # Without the branch, the hook cannot tell which session file is the file of this session.
-    path = session_path(project, branch, event.get("session_id", ""))
+    session_id = event.get("session_id", "")
+    path = session_path(project, branch, session_id)
+    path = linked_file(session_id, project, path) or path
     title = f"{Path(project).resolve().name} / {branch or 'no branch'}"
     work = read_before_lock(event, project, path, title)
     with hook_lock():
@@ -390,7 +423,8 @@ def update_status(event, work):
     if name == "Stop" and needs.startswith(NOTICE):
         changes["Needs you"] = "none"
     if name == "Stop" and status == "working":
-        waiting_for_agents = bool(running_calls(read_log(path.with_suffix(".log")), time.time()))
+        waiting_for_agents = bool(running_calls(read_log(path.with_suffix(".log")), time.time())) \
+            or bool(event.get("background_tasks")) or bool(event.get("session_crons"))  # A list or a dict: truthy if it holds work.
         changes.update(stop_changes(event.get("last_assistant_message"), by_auditor, waiting_for_agents))
     changes.update(question_changes(event, header, path.with_suffix(".log")))
     if name == "SessionEnd":
@@ -960,8 +994,15 @@ def main(args):
         except GitFailed as error:
             sys.exit(f"git failed: {error}")
         # Claude Code gives its commands the session id, so that a second session on the branch finds its own file.
-        path = session_path(Path.cwd(), branch, os.environ.get("CLAUDE_CODE_SESSION_ID", ""))
+        session_id = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+        path = session_path(Path.cwd(), branch, session_id)
+        # The hooks may have made the file of this session in another folder: use it, so that one session has one file.
+        linked = linked_file(session_id, Path.cwd(), path)
+        if linked and not path.exists():
+            path = linked
         path.parent.mkdir(parents=True, exist_ok=True)
+        if session_id and path.exists():
+            write_header(path, {"Session": session_id})  # Links the file to the hook events of this session.
         print(path)
     elif args[:1] == ["digest"]:
         import agent_tracking  # Not at the top: it imports this module.
