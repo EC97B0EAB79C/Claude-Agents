@@ -186,7 +186,9 @@ The `vault-manager` agent keeps an Obsidian vault in order. It has five subcomma
 1. Run `.claude/scripts/link-vault.sh [--create] MASTER_VAULT` from the project root.
 2. Ask `vault-manager` to run `first-run`.
 
-The script links the vault folders into `../vault/`. To use another folder, for example in a global `~/.claude` install, set `VAULT_DIR` to an absolute path. It writes `../vault/.gitignore`, so git ignores all notes. It also adds the vault paths and the read-only rules to `settings.local.json`, so that git does not see your paths. For a global install, it writes them to `~/.claude/settings.json`.
+The script links the vault folders into `../vault/`. To use another folder, for example in a global `~/.claude` install, set `VAULT_DIR` to an absolute path. It writes `../vault/.gitignore`, so git ignores all notes. It also adds the vault paths and the deny rules for `template` to `settings.local.json`, so that git does not see your paths. For a global install, it writes them to `~/.claude/settings.json`.
+
+`Daily` is read only, except in a session that runs in the vault: the vault folder, the master vault, or a folder in them. A deny rule applies in all folders, so the hook `.claude/scripts/vault-guard.py` decides for `Daily`. It stops each Edit, Write, MultiEdit, and NotebookEdit in `Daily`, unless the session runs in the vault. The hook does not stop a Bash command that writes a file. If you ran `link-vault.sh` before this change, run it again: it removes the old Daily deny rules, which block a session in the vault too.
 
 Two scripts help agents find notes without an LLM:
 

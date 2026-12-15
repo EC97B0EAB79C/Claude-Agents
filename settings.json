@@ -27,6 +27,16 @@
         ]
       },
       {
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "timeout": 10,
+            "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/scripts/vault-guard.py\"; [ -f \"$f\" ] || f=\"$HOME/.claude/scripts/vault-guard.py\"; python3 \"$f\""
+          }
+        ]
+      },
+      {
         "matcher": "Bash",
         "hooks": [
           {

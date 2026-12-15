@@ -13,7 +13,7 @@ Run `<claude-dir>/scripts/link-vault.sh [--create] MASTER_VAULT [FOLDER...]` fro
 
 - It links the folders into `../vault/`, and links the vault folder `Agent` as `../vault/Agent`.
 - It writes `../vault/.gitignore`, so git ignores all notes.
-- It adds the vault paths to `additionalDirectories` and the deny rules for Daily and template to `settings.local.json` (`settings.json` for a global install).
+- It adds the vault paths to `additionalDirectories` and the deny rules for template to `settings.local.json` (`settings.json` for a global install). It removes the Daily deny rules of older runs.
 
 The option `--create` makes missing folders in the master vault.
 
@@ -21,14 +21,14 @@ The option `--create` makes missing folders in the master vault.
 
 | Path | Content | Access |
 |------|---------|--------|
-| `../vault/Daily` | Daily notes and work timer entries | Read only |
+| `../vault/Daily` | Daily notes and work timer entries | Read only. Read and write if the session runs in the vault |
 | `../vault/Work/task` | One note for each task. Name: `{start-date} name`. Sections: Task, Progress, Details | Read and write |
 | `../vault/Work/issues` | Memos about issues | Read and write |
 | `../vault/Work/knowledge` | Knowledge base. It has the folders `setup` and `tool` | Read and write |
 | `../vault/template` | Note templates | Read only |
 | `../vault/Agent` | Index, logs, reports, and guide. It is a folder of the vault, so it syncs with the vault | Read and write |
 
-The link script adds deny rules for Daily and template to the settings. A symbolic link does not stop writes.
+The link script adds deny rules for template to the settings. The hook `vault-guard.py` stops edits in Daily, unless the session runs in the vault: the vault folder, the master vault, or a folder in them. A symbolic link does not stop writes.
 
 ## Start of each session
 
@@ -66,7 +66,7 @@ Rules for automatic notes:
 
 Rules for all notes:
 
-- Each note has a `summary:` line in its frontmatter: one sentence about the content. Each time that you change a note, update its summary. If the note has no summary, add one. Notes in `Daily` are read only, so they have no summary.
+- Each note has a `summary:` line in its frontmatter: one sentence about the content. Each time that you change a note, update its summary. If the note has no summary, add one. Notes in `Daily` have no summary. Do not add one.
 - After you change a summary, append one line to the index. Do not read the index first: `printf '%s\n' 'path | summary | tags | YYYY-MM-DD' >> ../vault/Agent/index.md`. The daily index run removes these lines.
 
 - Keep the sections Task, Progress, and Details in each task note.
