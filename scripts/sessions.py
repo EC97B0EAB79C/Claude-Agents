@@ -29,6 +29,7 @@ Usage:
 """
 
 import contextlib
+import functools
 import json
 import os
 import subprocess
@@ -197,7 +198,7 @@ def git_branch(project):
 def read_log(path):
     if not path.exists():
         return []
-    rows = (line.rstrip("\n").split(" | ") for line in path.open() if line.strip())
+    rows = (line.split(" | ") for line in path.read_text().split("\n") if line.strip())
     return [row for row in rows if is_complete(row)]
 
 
@@ -205,7 +206,7 @@ def is_complete(row):
     """Say if the row has all 5 fields and a time. The hook appends while a reader reads, so the
     last row can be cut."""
     try:
-        time.strptime(row[0], TIME_FORMAT)
+        parse_time(row[0])
     except ValueError:
         return False
     return len(row) >= 5
@@ -223,7 +224,14 @@ def open_calls(rows):
 
 
 def row_time(row):
-    return time.mktime(time.strptime(row[0], TIME_FORMAT))
+    return parse_time(row[0])
+
+
+@functools.lru_cache(maxsize=None)
+def parse_time(text):
+    """Return the epoch seconds of a log time. The viewer asks for the time of each row many times on each
+    screen, and strptime is slow: the cache parses each time once. It holds one entry for each log row."""
+    return time.mktime(time.strptime(text, TIME_FORMAT))
 
 
 def handle_hook(event):

@@ -60,14 +60,20 @@ def agent_calls(rows):
 
 
 def with_calls(sessions_list):
-    """Return copies of the sessions with their agent calls in "calls", so that a screen that needs the calls
-    of a session many times joins its log rows once."""
-    return [dict(session, calls=agent_calls(session["rows"])) for session in sessions_list]
+    """Return copies of the sessions with their agent calls in "calls" and their skill loads in "skills", so
+    that a screen that needs them many times reads the log rows of a session once."""
+    return [dict(session, calls=agent_calls(session["rows"]), skills=skill_loads(session["rows"]))
+            for session in sessions_list]
 
 
 def calls_of(session):
     """Return the agent calls of a session: the ones that with_calls stored, else new ones from its rows."""
     return session["calls"] if "calls" in session else agent_calls(session["rows"])
+
+
+def skills_of(session):
+    """Return the skill loads of a session: the ones that with_calls stored, else new ones from its rows."""
+    return session["skills"] if "skills" in session else skill_loads(session["rows"])
 
 
 def short_model(model):
