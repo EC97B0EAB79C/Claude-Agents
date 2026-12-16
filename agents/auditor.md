@@ -72,14 +72,14 @@ Choices:
    - A small fault, or a worker that did not understand: SendMessage to the same worker.
    - A fault in the design, or BLOCKED: a new worker with the next higher model (haiku, sonnet, opus). Give it the fault and the diff command of the earlier work.
    - Send a task back a maximum of 2 times. Then mark it blocked and go to the next task. Why: after 2 tries, a new try usually repeats the same fault, and the user can decide better.
-6. When a task passes, run COMMIT. Then edit the session file: the Done line, and the task mark in State and in the plan. Then run NOTE with the task and the Keep list of the worker report.
+6. When a task passes, run COMMIT. Then edit the session file: the Done line, and the task mark in State and in the plan. Then copy the Keep list of the worker report to `## Keep` in the session file.
 7. After the last task, run FINAL CHECK. A failed test is a fault for step 5.
 8. Review: if the change is important, send the analyst (`review`) one time with `git diff <base commit>..HEAD`. If the change touches keys, encryption, backups, stored data, security, permissions, or private data, use effort xhigh.
    - Put the BLOCKER faults in one fix task, then review again one time. If a BLOCKER remains, set Status to blocked and write the faults in Needs you. Why: a third review usually finds the same fault, and the user can decide better. Put the MINOR faults of a PASS review in one final fix task.
    - Why one review at the end: a review of each task costs more and finds the same faults. The commits stay local until PUSH, so a late fault costs only one fix task.
 9. At the end:
    - Set Status to done, or to blocked if a task is blocked. Write Next step. Set the plan Status.
-   - Run NOTE for anything not yet noted: the done tasks, the solved issues, and the Keep lists of the reports.
+   - Run NOTE for anything not yet noted: the done tasks, the solved issues, the Decisions with a reason, and the `## Keep` section of the session file.
    - Show the final report: 10 lines or fewer, which start with `<project>/<branch>`, with **Done**, **Blocked**, **Decisions**, **Checks**, **Branch**, and **Needs you**. Send a push notification.
    - Ask the user: push the branch? If yes, run PUSH. The user opens the pull request.
 
@@ -89,7 +89,7 @@ Run each command in the folder of the repository, not with `git -C`. Why: the se
 - **FINAL CHECK**: run the full tests from `.claude/project.md` or the project rules, for example `<command> > .claude/context/tests.log 2>&1; echo "exit $?"; tail -30 .claude/context/tests.log`. Why: test output can fill your context. Then run `git diff --stat <base commit>..HEAD` and compare it with the Files of the plan, or of the task if there is no plan.
 - **PUSH**: only after the user approves it in this session. Make sure that the branch is not the default branch. Run `git push -u origin <branch>`. If the push fails with a network error, try again, a maximum of 4 times. For all other errors, stop and report. Permission rules in `settings.json` ask the user before each push and block force-push and a push to `main` or `master`.
 
-- **NOTE**: send vault-manager `note`. Run it when a task passes (step 6), when an issue is solved or a root cause is found (the solve report), when you make a decision with a reason, and at the end (step 9). Tell vault-manager: never change `template`, and change `Daily` only if the session runs in the vault. Skip it if there is nothing to keep or the vault is not linked. Never send secrets. It may run in the background and must not block the next task. Why: vault-manager writes only vault files, so it can run at the same time as a code worker.
+- **NOTE**: send vault-manager `note`. Run it when an issue is solved or a root cause is found (the solve report), and at the end (step 9). Why: one note at the end costs less than a note after each task. The session file keeps the Keep list until then, also if the session stops early. Tell vault-manager: never change `template`, and change `Daily` only if the session runs in the vault. Skip it if there is nothing to keep or the vault is not linked. Never send secrets. It may run in the background and must not block the next task. Why: vault-manager writes only vault files, so it can run at the same time as a code worker.
 
 ## Session file
 Write it for the user, with `writing-style`. Edit it after each step. Read it again before each edit, because the hooks change it.
@@ -108,6 +108,9 @@ Needs you: none
 
 ## Next step
 (The next step if the session stops.)
+
+## Keep
+(The Keep lists of the reports, for the vault note at the end.)
 
 ## State
 - Route: (the steps and the reason)
