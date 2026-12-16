@@ -195,3 +195,5 @@ Two scripts help agents find notes without an LLM:
 
 - `.claude/scripts/vault-index.py ../vault` runs once each day. It writes `Agent/index.md` with the index date and one line for each note, with the `summary:` from its frontmatter. Agents search the index with `rg` and do not read all of it. When an agent changes a summary, it appends a new line to the index. The daily run removes these lines. It also moves the entries of earlier days from `Agent/daily-log.md` to `Agent/update-log.md`, with one line for each date and note.
 - `.claude/scripts/vault-outline.py NOTE` shows the H1 to H3 headings of a note with their lines. Agents read only the section that they need.
+
+For a task that needs one or two notes, an agent searches the index and the notes itself. For many notes or a broad search, it sends the researcher (haiku). The researcher reads the notes and returns only the facts that the task needs, so the context of the main session stays small. For work history, agents read the daily notes and take the date of each entry from the name of the daily note, not from the file date.

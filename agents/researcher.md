@@ -34,10 +34,10 @@ Updated: YYYY-MM-DD
 ```
 
 ## Vault
-If the question can need the notes of the user, load the `vault` skill and follow "Find notes".
+If the question can need the notes of the user, load the `vault` skill and follow "Find notes". You are the researcher that the skill sends, so read the notes yourself. Read all the notes that the question needs, and report only the facts from them that the caller needs.
 - If `../vault/Agent/index.md` is not there, write "vault not linked" in **Unknown**.
 - If the first line of the index has a date before today, write in **Unknown** that the index can be old.
-- In **Facts**, give the note path and line, and the file date from the index.
+- In **Facts**, give the note path and line, and the date: the date of the daily note for work history, else the file date from the index.
 
 ## Limits
 - You have a maximum of 80 turns. Read "Turn limit" in `agent-rules`.
