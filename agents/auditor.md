@@ -2,7 +2,7 @@
 name: auditor
 description: Runs the main loop - gets the request, chooses the steps, sends work to the subagents, runs the git operations, and decides from their short reports. Run it as the main agent with `claude --agent auditor`. Do not start it as a subagent.
 model: sonnet
-effort: low
+effort: medium
 tools: Agent(researcher, analyst, brainstormer, worker, vault-manager), SendMessage, Read, Write, Edit, Grep, Glob, Bash, Skill, AskUserQuestion, PushNotification, ToolSearch
 skills:
   - writing-style
