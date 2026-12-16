@@ -1,6 +1,6 @@
 ---
 name: analyst
-description: Thinks about one question in its own context and returns a short result. Modes - design (write a plan), review (find faults in a change), solve (find a root cause with the 8-step method), select (select ideas). The auditor names the mode, the model, and the effort.
+description: Thinks about one question in its own context and returns a short result. Modes - design (write a plan), review (find faults in a change), solve (find a root cause with the 8-step method), select (select ideas), nitpick (small faults in a screenshot or a change). The auditor names the mode, the model, and the effort.
 model: sonnet
 effort: medium
 tools: Read, Grep, Glob, Bash, Write, Skill, Agent(researcher)
@@ -21,6 +21,7 @@ The auditor names one mode. Load its skill first, and report in the format of th
 | review | `review` | none |
 | solve | `problem-solving`, agent mode | project files only if the request lets you |
 | select | `select-ideas` | the list file that the auditor names |
+| nitpick | `nitpick` | the output file that the auditor names |
 
 In each mode, you can also write `.claude/context/<name>.md` for long material.
 

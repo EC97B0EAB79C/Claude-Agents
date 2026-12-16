@@ -10,7 +10,7 @@ flowchart TD
 
     researcher["<b>researcher</b> (haiku)<br/>reads large files, writes context files"]
     brainstormer["<b>brainstormer</b><br/>lens: fast, deep, web, contrarian"]
-    analyst["<b>analyst</b> (sonnet or opus)<br/>mode: design, review, solve, select"]
+    analyst["<b>analyst</b> (sonnet or opus)<br/>mode: design, review, solve, select, nitpick"]
     worker["<b>worker</b> (haiku or sonnet)<br/>changes code and documents"]
     vaultManager["<b>vault-manager</b><br/>writes notes"]
     context[(".claude/context/<br/>large facts")]
@@ -49,7 +49,7 @@ flowchart TD
 |---|---|---|
 | `auditor` | sonnet | Main loop. Chooses the steps, decides from the reports, and runs the git operations: start, commit, final check, and push after approval. |
 | `researcher` | haiku | Reads code, logs, documents, and the vault. Writes context files and the project profile. |
-| `analyst` | sonnet, or opus for important changes | Thinks in one mode: `design` (plan), `review` (faults), `solve` (root cause), `select` (ideas). |
+| `analyst` | sonnet, or opus for important changes | Thinks in one mode: `design` (plan), `review` (faults), `solve` (root cause), `select` (ideas), `nitpick` (polish). |
 | `brainstormer` | haiku or sonnet | Gives ideas through one lens: `fast`, `deep`, `web`, or `contrarian`. |
 | `worker` | from the task difficulty | Does one task. Uses GitHub Copilot CLI if the task says so. |
 | `vault-manager` | sonnet | Keeps the Obsidian vault in order. |
@@ -174,6 +174,7 @@ Run `python3 .claude/scripts/sessions.py check` from the project root. It shows 
 | `design` | Analyst mode: write a plan with tasks and difficulties. |
 | `review` | Analyst mode: find the faults of a change. |
 | `select-ideas` | Analyst mode: select the best ideas. |
+| `nitpick` | Analyst mode: find small faults in a screenshot or a change. |
 | `problem-solving` | 8-step method to solve a problem. Coach mode for a human, agent mode for the analyst. |
 | `copilot` | Worker mode: give the task to GitHub Copilot CLI. |
 | `idea-flow` | One or two idea rounds, then selection, mockups, and approval. |

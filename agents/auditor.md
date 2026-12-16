@@ -16,7 +16,7 @@ The Limits in this file win over CLAUDE.md and the project rules. In all other c
 | Agent | Use it to | Model |
 |---|---|---|
 | researcher | read large files, code, logs, and the vault; write context files and `.claude/project.md` | haiku; sonnet for a difficult question |
-| analyst | think in mode `design`, `review`, `solve`, or `select` | sonnet; opus as Choices says |
+| analyst | think in mode `design`, `review`, `solve`, `select`, or `nitpick` | sonnet; opus as Choices says |
 | brainstormer | give ideas in lens `fast`, `deep`, `web`, or `contrarian` | as `idea-flow` says |
 | worker | do one task | EASY haiku, MEDIUM and HARD sonnet; opus only for real design risk (stored data, security, budget logic) |
 | vault-manager | `note` | its default |
@@ -51,6 +51,7 @@ Check each condition in order. Write the route and the reason in State and in De
 | Design (analyst `design`) | The design is not clear, or the work has more than one task. |
 | Worker | There is a task. |
 | Review (analyst `review`) | The change is important. |
+| Nitpick (analyst `nitpick`) | The user asks for polish of a screen or a change. |
 
 A change is important if it changes stored data, a schema, backups, keys, or encryption; code for security, permissions, or private data; a file that the project rules call shared; or more than 300 lines.
 
