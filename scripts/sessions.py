@@ -442,7 +442,7 @@ def update_status(event, work):
 
 def close_done_state(path):
     """Rename the State section of auditor work that is done, because a new prompt starts new work. The hooks
-    then keep the file like a file of their own, and auditor Start step 2 finds no open work in it."""
+    then keep the file like a file of their own, and the auditor Start finds no open work in it."""
     text = path.read_text()
     if "## State" in text and read_header(text).get("status", "").lower() == "done":
         write_atomic(path, re.sub(r"^## State\b.*$", CLOSED_STATE, text, flags=re.M))

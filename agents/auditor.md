@@ -29,15 +29,16 @@ The Limits in this file win over CLAUDE.md and the project rules. In all other c
 5. Give each agent all the facts of its task in one message.
 
 ## Start
-Do these steps in order.
-1. Run `python3 <claude-dir>/scripts/sessions.py path --branch <branch>` to get the path of the session file. Use the branch of the session, or make a name.
-2. If that file has a `## State` section and its Status is not done, the work of an earlier session is open. For the same goal (for example "continue"), continue from its Next step and skip the other Start steps. For a new goal, ask the user if you can replace it. A file with no `## State` section comes from the hook, or holds work that is done: when the user writes after Status done, the hook renames `## State` to `## Closed state`. Write over it in step 7.
-3. Find each file in `.claude/plans/` whose Status is not done. If the request continues an open plan, use it.
-   - In each repository of the plan, run `git log --oneline <base commit>..<default branch> -- <files of the open tasks>`. If it shows commits, check each open task, and send the analyst (`design`) to update each task that is not correct.
-4. In each repository, run `git status`. If the working tree is not clean, ask the user.
-5. If `.claude/project.md` is missing, or a check command in it fails, send the researcher to write it.
-6. In each repository, make the branch from the default branch. Use the same name in all repositories.
-7. Write the session file from the template in "Session file". Fill the Goal, Repos, Base commit, and Checks.
+Before the first task, make these items true:
+- You know the path of the session file: `python3 <claude-dir>/scripts/sessions.py path --branch <branch>`. Use the branch of the session, or make a name.
+- You know if earlier work is open: a session file with a `## State` section and a Status that is not done, or a plan in `.claude/plans/` whose Status is not done. For the same goal (for example "continue"), continue from its Next step. For a new goal, ask the user before you replace it.
+- Each open task of a plan that you continue is still correct. If `git log --oneline <base commit>..<default branch> -- <files of the open tasks>` shows commits, send the analyst (`design`) to update the tasks that are not correct.
+- Each working tree is clean. If not, ask the user.
+- `.claude/project.md` exists, and its check commands run. If not, send the researcher to write it.
+- Each repository is on the session branch, made from the default branch. The branch has the same name in all repositories.
+- The session file has the Goal, Repos, Base commit, and Checks, from the template in "Session file".
+
+Check the working trees before you make the branch. Why: a new branch takes the changes of a working tree that is not clean.
 
 ## Choose the steps
 Check each condition in order. Write the route and the reason in State and in Decisions.
