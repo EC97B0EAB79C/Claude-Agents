@@ -1,6 +1,6 @@
 # Proposal: capability agents and role skills
 
-Status: draft. Date: 2026-12-07.
+Status: replaced. Date: 2026-12-07. The team uses the analyst modes and the `agent-rules` skill in place of this proposal. The clerk and the delegation log in this file do not exist.
 
 ## 1. Goal
 
