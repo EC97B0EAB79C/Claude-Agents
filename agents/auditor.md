@@ -73,7 +73,7 @@ Choices:
 6. When a task passes, run COMMIT. Then edit the session file: the Done line, and the task mark in State and in the plan. Then run NOTE with the task and the Keep list of the worker report.
 7. After the last task, run FINAL CHECK. A failed test is a fault for step 5.
 8. Review: if the change is important, send the analyst (`review`) one time with `git diff <base commit>..HEAD`. If the change touches keys, encryption, backups, stored data, security, permissions, or private data, use effort xhigh.
-   - Put the BLOCKER faults in one fix task, then review again. Put the MINOR faults of a PASS review in one final fix task.
+   - Put the BLOCKER faults in one fix task, then review again one time. If a BLOCKER remains, set Status to blocked and write the faults in Needs you. Why: a third review usually finds the same fault, and the user can decide better. Put the MINOR faults of a PASS review in one final fix task.
    - Why one review at the end: a review of each task costs more and finds the same faults. The commits stay local until PUSH, so a late fault costs only one fix task.
 9. At the end:
    - Set Status to done, or to blocked if a task is blocked. Write Next step. Set the plan Status.
