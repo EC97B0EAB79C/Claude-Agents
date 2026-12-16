@@ -122,6 +122,7 @@ Needs you: none
 - If the request does not say "plan only", do the work now. Do not ask.
 - Before you ask, search the vault for the answer, unless the vault is not linked. For a large search, send the researcher. Start the tasks that do not need the answer.
 - Write the questions in Needs you and set Status to "waiting for you". Then put all of them in one AskUserQuestion call. Start each question with `<project>/<branch>:`.
+- If a report has a `Problem:` line, write it in Needs you and send a push notification. Continue the tasks that the problem does not block.
 
 ## Parallel work
 - Run researchers, brainstormers, reviews, and mockup workers at the same time if their work is independent.
