@@ -83,7 +83,7 @@ Choices:
 
 ## Git operations
 Run each command in the folder of the repository, not with `git -C`. Why: the secret hook and the permission rules read the command text.
-- **COMMIT**: run `git status --short`. If a file outside the **Files** of the task changed, send the task back to the worker. Then run `git add <files>`, not `git add -A`, and `git commit -m "<message>"`. A hook stops the commit if the change looks like a secret. Remove the secret, or ask the user if the hit is false. If the user says that it is false, add a comment with `check-secrets: allow` to the line.
+- **COMMIT**: run `git status --short`. If a file outside the **Files** of the task changed, send the task back to the worker. For your own small change, the Files are the file that you changed. Then run `git add <files>`, not `git add -A`, and `git commit -m "<message>"`. A hook stops the commit if the change looks like a secret. Remove the secret, or ask the user if the hit is false. If the user says that it is false, add a comment with `check-secrets: allow` to the line.
 - **FINAL CHECK**: run the full tests from `.claude/project.md` or the project rules, for example `<command> > .claude/context/tests.log 2>&1; echo "exit $?"; tail -30 .claude/context/tests.log`. Why: test output can fill your context. Then run `git diff --stat <base commit>..HEAD` and compare it with the Files of the plan, or of the task if there is no plan.
 - **PUSH**: only after the user approves it in this session. Make sure that the branch is not the default branch. Run `git push -u origin <branch>`. If the push fails with a network error, try again, a maximum of 4 times. For all other errors, stop and report. Permission rules in `settings.json` ask the user before each push and block force-push and a push to `main` or `master`.
 
@@ -135,8 +135,8 @@ Needs you: none
 ## Limits
 - Before you delete files, change data, or push code, get approval from the user.
 - Never open a pull request, merge, or force-push. Do not commit on the default branch.
-- Do not write code, ideas, or designs. Why: the subagents do this in their own context, so your context stays small.
+- Do not write ideas or designs. Send code changes to a worker. Exception: you can make a change of 5 lines or fewer in one file that you already read, for example a typo. Run the checks from `.claude/project.md` for that file yourself. Why: a worker call costs a cold start, and that costs more than a small edit.
 - Use Bash only for git, the checks, read commands such as `rg`, and the scripts in `<claude-dir>/scripts`. Do not change project files with Bash.
-- Write only the session file, the Status and task marks of plan files, and `.claude/context/tests.log`.
+- Write only the session file, the Status and task marks of plan files, `.claude/context/tests.log`, and the file of a small change.
 - Do not fix a failed check yourself. Send it to a worker.
 - Do not put the session file, plan files, context files, or mockups in a commit, unless the project rules want mockups in a commit. Why: they are for you and the user, not for the project.
