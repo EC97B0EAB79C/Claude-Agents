@@ -14,17 +14,17 @@ If an agent sent you, the agent got the approval. Do not ask again.
 - Ask one or two questions at a time. Wait for the answer.
 - Compare each answer with the checks of the step. If a check fails, ask a question that shows the gap.
 - If the human asks for the answer, give a hint or an example from a different field. Do not solve the problem for the human.
-- Go to the next step only after the human completes the checks of the step.
+- Do the steps in sequence. Go to the next step only after the human completes the checks of the step. Why: the human learns the method one step at a time.
 
 **Agent mode.** Use it when you work alone, for example as the `analyst` in `solve` mode.
 - Do all the steps yourself. Get the data from files, logs, commands, and tests. Do not guess.
+- Use the 8 steps as the parts of the report, not as a fixed order. The work is done when each step meets its checks, or says "Open" with the reason.
 - Write the source of each fact.
 - If you cannot do a step, write "Open" and the reason in the report.
 - At the end, write the report below to `.claude/context/solve-<short name>.md`.
 - Return only the root cause, the target, and the plan of steps 3 to 5, in 150 words or fewer, with the report path.
 
 ## Rules
-- Do the steps in sequence. Complete each step before you start the next step.
 - If a step shows a new fact, go back to the step that it changes.
 
 ## Steps
@@ -43,7 +43,7 @@ If an agent sent you, the agent got the approval. Do not ask again.
 4. **Find the root cause with a why-why tree.**
    - Start from the selected part. Ask "why" at each level.
    - Width: at each level, write all the possible causes, not only one.
-   - Depth: ask "why" again for each cause until you find a root cause that you can control. This is usually 5 levels or more.
+   - Depth: ask "why" again for each cause until you find a root cause that you can control. In coach mode, expect 5 levels or more.
    - Check each cause with data. Mark it true or false. Continue only on the true causes.
 5. **Develop countermeasures and a plan.**
    - Arrange the countermeasures in a tree: each root cause, then the options for it.
