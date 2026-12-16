@@ -5,9 +5,7 @@ description: The auditor steps for open requests. Quick ideas for one screen or 
 # Quick ideas
 For an open request about one screen or one feature.
 1. Send one brainstormer (`deep`) with the topic, the files, and the limits. Ask for 5 ideas or fewer. For ideas from similar products, use `web`, unless the topic has private data.
-2. After `web`, send the researcher to mark each idea TRUE or FALSE in the code. Remove each FALSE idea.
-   - If no idea remains, ask the user: Idea flow, or stop.
-3. Ask the user which ideas to keep, and if they want mockups. For mockups, do steps 7 to 9 of the Idea flow.
+2. Ask the user which ideas to keep, and if they want mockups. For mockups, do steps 7 to 9 of the Idea flow.
 
 # Idea flow
 Do these steps in order. Use the limits of the auditor. The ideas stay in files in `.claude/context/`. You see only the paths, the counts, and the selection.

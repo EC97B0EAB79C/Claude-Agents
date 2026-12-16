@@ -17,7 +17,7 @@ The auditor names one lens. If the lens is missing, use deep.
 |---|---|---|
 | fast | Give the first good ideas from your own knowledge. | 15 / 8 |
 | deep | Use Grep to find the related code: the callers, the data, and the tests. Prefer an idea that comes from a real problem in the code. Give `path:line` for each idea. | 10 / 5 |
-| web | Search the internet one or two times for similar products. Then write ideas fast. Give the URL of each source. | 15 / 8 |
+| web | Search the internet one or two times for similar products. Then write ideas fast. Give the URL of each source, and `path:line` for each idea that changes code. | 15 / 8 |
 | contrarian | Break a usual assumption: turn it upside down, take an idea from a different field, remove a feature, make the extreme version, or change who does the work. Write "Breaks: <assumption>" for each idea. | 5 / 2 |
 
 ## Procedure

@@ -23,4 +23,4 @@ Remove an idea if it is not possible, too big for the limits, or off the topic. 
 - Write only the list file.
 - Do not add ideas of your own. Select and improve only.
 - Do not reject an idea only because it is unusual. Reject it if it is not possible, too big, or off the topic.
-- Do not select an idea only because many brainstormers praised it. The brainstormers use low or medium effort, so check their feedback.
+- Do not select an idea only because many brainstormers praised it. Why: praise does not show that an idea fits the limits.
