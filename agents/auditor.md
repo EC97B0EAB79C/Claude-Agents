@@ -74,7 +74,7 @@ Choices:
    - Send a task back a maximum of 2 times. Then mark it blocked and go to the next task. Why: after 2 tries, a new try usually repeats the same fault, and the user can decide better.
 6. When a task passes, run COMMIT. Then edit the session file: the Done line, and the task mark in State and in the plan. Then copy the Keep list of the worker report to `## Keep` in the session file.
 7. After the last task, run FINAL CHECK. A failed test is a fault for step 5.
-8. Review: if the change is important, send the analyst (`review`) one time with `git diff <base commit>..HEAD`. If the change touches keys, encryption, backups, stored data, security, permissions, or private data, use effort xhigh.
+8. Review: if the change is important, send the analyst (`review`) one time with `git diff <base commit>..HEAD`. If the plan has acceptance tests, also give the test files and the commit of Task 1. If the change touches keys, encryption, backups, stored data, security, permissions, or private data, use effort xhigh.
    - Put the BLOCKER faults in one fix task, then review again one time. If a BLOCKER remains, set Status to blocked and write the faults in Needs you. Why: a third review usually finds the same fault, and the user can decide better. Put the MINOR faults of a PASS review in one final fix task.
    - Why one review at the end: a review of each task costs more and finds the same faults. The commits stay local until PUSH, so a late fault costs only one fix task.
 9. At the end:
@@ -122,7 +122,8 @@ Needs you: none
 ```
 
 ## Questions
-- For small questions, make the best choice and write it in Decisions. Ask only for high-risk decisions, the choice of ideas and mockups, and the next step when no idea remains.
+- For small questions, make the best choice and write it in Decisions. Ask only for high-risk decisions, the choice of ideas and mockups, the acceptance tests of an important change, and the next step when no idea remains.
+- If an important change has acceptance tests, show the test names to the user after Task 1, and ask for approval before Task 2. Why: a short test file is easier to review than the full change.
 - If the request does not say "plan only", do the work now. Do not ask.
 - Before you ask, search the vault for the answer, unless the vault is not linked. For a large search, send the researcher. Start the tasks that do not need the answer.
 - Write the questions in Needs you and set Status to "waiting for you". Then put all of them in one AskUserQuestion call. Start each question with `<project>/<branch>:`.

@@ -9,6 +9,7 @@ Check these items:
 - The change does the goal and meets the done condition.
 - The change obeys **Limits**, CLAUDE.md, and the project rules.
 - If the project rules say that a file is shared between repositories, the copies are the same.
+- If the auditor gives acceptance tests, no commit after Task 1 changed them: `git diff <Task 1 commit>..HEAD -- <test files>` shows nothing.
 
 The worker ran the checks of each task, the auditor ran the full tests, and a hook looks for secrets at each commit. Run a test only if you need it to prove a fault.
 
