@@ -94,6 +94,7 @@ Each Claude Code session in a project with these files gets a session file, also
   - Add a `Read(...)` line for each other secret file of a project. `git ls-files --others --ignored --exclude-standard --directory` shows the ignored files.
   - For a global install, also add `Read(~/.ssh/**)` and `Read(~/.aws/**)`.
   - A Bash rule matches only the command text. For example, `git checkout .` and `sh -c "..."` go around it. After you change the rules, start a new session and check them with `/permissions`.
+- The `attribution` setting removes the `Co-Authored-By` line and the session link from commits and pull requests. Why: a setting does this each time, and a prompt rule does not.
 - Each hook in `settings.json` has a timeout of 10 seconds, so a stuck hook cannot hold up a tool call. The secret check has 30 seconds, because it runs some `git` calls, each with a limit of 5 seconds. The PostToolUse matcher stays `*`: the hook resets a question after your answer and moves the heartbeat of the log on each tool event.
 - Claude Code reads the hooks only when a session starts. After you change `settings.json`, start a new session.
 - If the auditor makes a new branch after the first prompt, the hook moves the session file and its log to the new branch.
