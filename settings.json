@@ -20,7 +20,10 @@
       "Bash(gh pr merge *)",
       "Bash(gh api *merge*)",
       "Read(/.env)",
-      "Read(.env)"
+      "Read(.env)",
+      "Edit(/scripts/check.sh)",
+      "Edit(/.claude/settings*.json)",
+      "Edit(/.claude/scripts/**)"
     ]
   },
   "hooks": {
@@ -122,6 +125,11 @@
             "type": "command",
             "timeout": 10,
             "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/scripts/sessions.py\"; [ -f \"$f\" ] || f=\"$HOME/.claude/scripts/sessions.py\"; python3 \"$f\" hook"
+          },
+          {
+            "type": "command",
+            "timeout": 600,
+            "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/scripts/on-stop.sh\"; [ -f \"$f\" ] || f=\"$HOME/.claude/scripts/on-stop.sh\"; bash \"$f\""
           }
         ]
       }

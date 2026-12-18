@@ -171,6 +171,12 @@ Run `python3 .claude/scripts/sessions.py check` from the project root. It shows 
 
 - `scripts/check.sh` runs the fast checks of this repository: `sessions.py selftest` and all `test_*.py` files. Run it before you push.
 - `.github/workflows/check.yml` runs `scripts/check.sh` on each pull request. Add a GitHub branch rule on `main` that requires a pull request and the `check` job. Why: CI runs the same checks for each session, local or cloud.
+- `scripts/on-stop.sh` is a Stop hook for the projects where you use these agents. In a cloud session (`CLAUDE_CODE_REMOTE=true`), it runs `scripts/check.sh` of the project before Claude stops. If the project has no `scripts/check.sh`, the hook does nothing. Why: FINAL CHECK of the auditor is a prompt step, and a hook makes it a gate.
+  - If the checks fail, the hook exits 2 and gives Claude the last 40 lines of the output, so that Claude fixes the fault. After the 3rd failure in a sequence, it lets Claude stop and shows "scripts/check.sh still fails after 3 tries".
+  - The hook runs only in the cloud, because a hook runs outside the sandbox. On your computer, the project code then has access to your files and keys.
+  - The hook has a timeout of 600 seconds. Keep `scripts/check.sh` fast, approximately 2 minutes or less. Put the slow checks in CI.
+  - The auditor also stops for questions. If the checks fail at that time, the hook makes Claude continue, up to 2 more times.
+  - Deny rules block edits of `scripts/check.sh`, `.claude/settings*.json`, and `.claude/scripts/`. Why: an agent must not change the checks that it must pass. A Bash command can still change these files.
 
 ## Skills
 
