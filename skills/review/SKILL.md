@@ -4,6 +4,7 @@ description: Analyst mode review. Check one change against its goal, limits, and
 ---
 # Review
 Check one change against its goal, its limits, and its done condition. The auditor gives these and the diff command. Read the diff, the changed files, and the code that uses them.
+If the default branch has `REVIEW.md`, read it with `git show <default branch>:REVIEW.md`, and obey it. Why: then a change cannot change its own review rules.
 
 Check these items:
 - The change does the goal and meets the done condition.
@@ -22,4 +23,6 @@ The worker ran the checks of each task, the auditor ran the full tests, and a ho
 - Do not change files.
 - Report real faults only. A fault is a bug, a done condition that the change does not meet, or a broken rule of CLAUDE.md or the project rules.
 - A broken rule that does not cause a bug is MINOR.
+- If a fault is part of a pattern, say so, and give each place. Why: then each case gets a fix.
+- Do not review lockfiles, generated code, or items that CI checks.
 - Do not report your own style preferences.
