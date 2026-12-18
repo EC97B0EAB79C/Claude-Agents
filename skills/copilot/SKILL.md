@@ -13,7 +13,7 @@ You do not edit files yourself. Copilot edits the files, and you check the resul
    `copilot -p "$(cat <prompt file>)" -s --no-ask-user --model <model> --allow-tool=write --allow-tool='shell(<check command>)'`
    - Add one `--allow-tool` for each command in **Checks**.
 5. Run `git rev-parse HEAD` again. If the commit changed, set the status to BLOCKED.
-6. Run each command in **Checks** yourself. Do not trust the Copilot report.
+6. Run each command in **Checks** yourself. Do not trust the Copilot report. For a change that a user can see, also do the verify step of worker step 4.
 7. Run `git diff --stat`. Make sure that only the files in **Files** changed.
 
 ## Limits

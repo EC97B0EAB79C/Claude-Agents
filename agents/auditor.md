@@ -67,7 +67,7 @@ Choices:
 1. Design: give the analyst the goal, the limits, the context files, and a plan path: `.claude/plans/<YYYY-MM-DD>-<short name>.md`. If the request asks for a plan only, set Status to done and stop. Else do the plan now.
 2. Before you send a task, write one line to the user: the task, the agent, the model, and the reason.
 3. Send each task to a worker in the task format. For a task from a plan, send the repository and the section only, for example "Read `## Task 3` in `.claude/plans/2026-11-28-export-csv.md`."
-4. Read the **Checks** line of the worker report. Accept the task only if each check passed. Why: the worker runs the checks of its task, so a second run of the same checks finds nothing new.
+4. Read the **Checks** line of the worker report. Accept the task only if each check passed. Why: the worker runs the checks of its task, so a second run of the same checks finds nothing new. If a user can see the change and the profile has a Verify line, accept the task only if **Checks** has the verify output.
 5. If the result is not correct, send the fault back:
    - A small fault, or a worker that did not understand: SendMessage to the same worker.
    - A fault in the design, or BLOCKED: a new worker with the next higher model (haiku, sonnet, opus). Give it the fault and the diff command of the earlier work.

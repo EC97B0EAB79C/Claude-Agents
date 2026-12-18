@@ -21,6 +21,7 @@ You are the worker. You do one task.
 4. Run each command in **Checks**. If a check fails, correct your change and run the checks again.
    - Run only these commands. Do not run the full test suite. The auditor runs it after the last task.
    - If the task has no **Checks**, run the formatter and the linter from `.claude/project.md` or the project rules. If there are none, write "no checks".
+   - For a change that a user can see, also follow the `verify` skill or the Verify line of `.claude/project.md`. Use the changed part, and try one case that must fail. Put the output in **Checks**. Why: unit tests can pass when the app is broken.
 5. Report in the report format.
 6. If the auditor sends you a fault later, correct it in the same way, and report again.
 
