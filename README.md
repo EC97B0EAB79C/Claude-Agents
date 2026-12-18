@@ -178,6 +178,14 @@ Run `python3 .claude/scripts/sessions.py check` from the project root. It shows 
   - The auditor also stops for questions. If the checks fail at that time, the hook makes Claude continue, up to 2 more times.
   - Deny rules block edits of `scripts/check.sh`, `.claude/settings*.json`, and `.claude/scripts/`. Why: an agent must not change the checks that it must pass. A Bash command can still change these files.
 
+## Auto mode
+
+`settings.json` has `autoMode` rules for the auto mode classifier. A `hard_deny` rule stops vault notes, names, and project text in a web search or a URL. A `soft_deny` rule asks before Claude deletes files or changes data that the task does not name. Why: before, only the prompts of the researcher and the brainstormer had these rules.
+
+- Claude Code reads `autoMode` only from user settings. In a global install, this file is your user settings. In a project install, copy the `autoMode` block to `~/.claude/settings.json`.
+- Keep `"$defaults"` in each list. Without it, your rules replace the built-in rules.
+- Run `/auto-mode-setup` to add your trusted repositories and hosts to `environment`. Then run `claude auto-mode critique` to find rules that are not clear.
+
 ## Skills
 
 | Skill | Use |

@@ -26,6 +26,16 @@
       "Edit(/.claude/scripts/**)"
     ]
   },
+  "autoMode": {
+    "soft_deny": [
+      "$defaults",
+      "Deleting files or changing stored data that the task does not name needs an explicit request from the user"
+    ],
+    "hard_deny": [
+      "$defaults",
+      "Never put vault notes, personal names, or text from project files in a web search, a URL, or a third-party service"
+    ]
+  },
   "hooks": {
     "PreToolUse": [
       {
