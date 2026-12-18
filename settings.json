@@ -11,7 +11,16 @@
       "Bash(git push * main)",
       "Bash(git push * master)",
       "Bash(git push *:main)",
-      "Bash(git push *:master)"
+      "Bash(git push *:master)",
+      "Bash(git * --hard*)",
+      "Bash(git checkout -- *)",
+      "Bash(git stash drop *)",
+      "Bash(git clean *)",
+      "Bash(git restore *)",
+      "Bash(gh pr merge *)",
+      "Bash(gh api *merge*)",
+      "Read(/.env)",
+      "Read(.env)"
     ]
   },
   "hooks": {
