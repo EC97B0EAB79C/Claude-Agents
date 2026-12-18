@@ -163,6 +163,11 @@ Run `python3 .claude/scripts/sessions.py check` from the project root. It shows 
 | "Hooks in ...: no" for both files. | Use this repository as the `.claude` folder of the project, or as `~/.claude`. Claude Code does not read `settings.json` at the root of a project. |
 | The session runs in the cloud (claude.ai/code). | Its files are in its own container, not on your computer. The script cannot show it. |
 
+## Checks
+
+- `scripts/check.sh` runs the fast checks of this repository: `sessions.py selftest` and all `test_*.py` files. Run it before you push.
+- `.github/workflows/check.yml` runs `scripts/check.sh` on each pull request. Add a GitHub branch rule on `main` that requires a pull request and the `check` job. Why: CI runs the same checks for each session, local or cloud.
+
 ## Skills
 
 | Skill | Use |
