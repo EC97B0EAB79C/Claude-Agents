@@ -95,7 +95,7 @@ Each Claude Code session in a project with these files gets a session file, also
   - For a global install, also add `Read(~/.ssh/**)` and `Read(~/.aws/**)`.
   - A Bash rule matches only the command text. For example, `git checkout .` and `sh -c "..."` go around it. After you change the rules, start a new session and check them with `/permissions`.
 - The `attribution` setting removes the `Co-Authored-By` line and the session link from commits and pull requests. Why: a setting does this each time, and a prompt rule does not.
-- Each hook in `settings.json` has a timeout of 10 seconds, so a stuck hook cannot hold up a tool call. The secret check has 30 seconds, because it runs some `git` calls, each with a limit of 5 seconds. The PostToolUse matcher stays `*`: the hook resets a question after your answer and moves the heartbeat of the log on each tool event.
+- Each hook in `settings.json` has a timeout of 10 seconds, so a stuck hook cannot hold up a tool call. The secret check has 30 seconds, because it runs some `git` calls, each with a limit of 5 seconds. The Stop check (`on-stop.sh`) has 600 seconds, because it runs the tests. The PostToolUse matcher stays `*`: the hook resets a question after your answer and moves the heartbeat of the log on each tool event.
 - Claude Code reads the hooks only when a session starts. After you change `settings.json`, start a new session.
 - If the auditor makes a new branch after the first prompt, the hook moves the session file and its log to the new branch.
 - Run `python3 .claude/scripts/sessions.py` to see all open sessions. Each session lists the agent calls that ended since your last prompt under Done, at most 5. A call that the session end stopped shows as exited. Add `--all` to also see the done and exited sessions. The hooks write each folder that they use to `~/.claude/agent-sessions-folders.txt`, so the script finds the sessions from any directory.
@@ -180,6 +180,14 @@ Run `python3 .claude/scripts/sessions.py check` from the project root. It shows 
   - The hook has a timeout of 600 seconds. Keep `scripts/check.sh` fast, approximately 2 minutes or less. Put the slow checks in CI.
   - The auditor also stops for questions. If the checks fail at that time, the hook makes Claude continue, up to 2 more times.
   - Deny rules block edits of `scripts/check.sh`, `.claude/settings*.json`, and `.claude/scripts/`. Why: an agent must not change the checks that it must pass. A Bash command can still change these files.
+
+## Cloud
+
+A cloud session (claude.ai/code) clones the project from GitHub on its own machine. Your `~/.claude` stays on your computer. The session has the agents, the hooks, and the deny rules only if the project repository has this `.claude` folder.
+
+- Claude Code loads the hooks and the deny rules only in a cloud session with one repository. In a session with more than one repository, or in a Project thread, `check-secrets.py`, `vault-guard.py`, and `on-stop.sh` do not run, and the deny rules do not apply. CI is then the only gate.
+- The session file and the vault are on the cloud machine. You cannot see them on your phone. Read the final report in the session, and push the branch before the session ends.
+- The ask rule for `git push` makes each cloud session wait for you before a push. In a project install, you can move this rule to `settings.local.json`. Git does not commit that file, so the cloud session does not get the rule.
 
 ## Auto mode
 
