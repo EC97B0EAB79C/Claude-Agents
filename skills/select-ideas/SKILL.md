@@ -13,6 +13,7 @@ The list file is done when:
 The list file holds only the numbered ideas. **Selected**, **Fit**, and **Open questions** go only in the report.
 
 Before you select an idea, check the code for it: Grep, then Read the hit. Reject an idea that exists as "Exists: path:line". Why: brainstormers propose features that exist.
+For each selected idea, put the Grep pattern and the line that you read (`path:line`) in the report. Do not write a reason (for a reject or a select) that you did not read in the code.
 
 Remove an idea if it is not possible, too big for the limits, or off the topic. In **Fit**, write if the selection fits the limits of the request.
 

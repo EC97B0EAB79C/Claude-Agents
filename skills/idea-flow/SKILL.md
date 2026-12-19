@@ -11,7 +11,7 @@ For an open request about one screen or one feature.
 Do these steps in order. Use the limits of the auditor. The ideas stay in files in `.claude/context/`. You see only the paths, the counts, and the selection.
 
 ## Steps
-1. Send the researcher for the facts of the topic. Tell it to write them to `.claude/context/ideas-<topic>-facts.md`. The file lists each user action that exists in the topic area, with `path:line` (row controls, long-press and swipe actions, menu items, snackbar actions, shortcuts, widgets), and says what each `path:line` points to (for example "class at", "layout at"). Why: brainstormers propose a feature that exists, if the file lists only screens and settings.
+1. Send the researcher for the facts of the topic. Tell it to write them to `.claude/context/ideas-<topic>-facts.md`. The file lists each user action that exists in the topic area, with `path:line` (row controls, long-press and swipe actions, menu items, snackbar actions, shortcuts, widgets), and says what each `path:line` points to (for example "class at", "layout at"). The file also lists each total, sum, subtitle, and chronometer that a screen shows, and each rule that copies data (for example tags or billable on start or resume). Why: brainstormers propose a feature that exists, if the file lists only screens and settings.
 2. Round 1: send one brainstormer for each lens at the same time. Give each the topic, the limits, the lens, the facts file, and its idea file `.claude/context/ideas-<topic>-<lens>.md`.
 
    | Lens | Model | Effort |

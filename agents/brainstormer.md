@@ -17,8 +17,8 @@ The auditor names one lens. If the lens is missing, use deep.
 |---|---|---|---|
 | fast | Give the first good ideas from your own knowledge. Skip an idea that the facts file lists as existing. | 15 ideas, 500 words | 8 |
 | deep | Use Grep to find the related code: the callers, the data, and the tests. Prefer an idea that comes from a real problem in the code. Give `path:line` for each idea. Grep the code for an idea before you write it, and skip it if it exists. Before you write that X does not exist, grep for X in 2 forms, and give the line that you read. | 10 ideas, 500 words | 5 |
-| web | Search the internet one or two times for similar products. Then write ideas fast. On the line of each idea, give the source URL and the `path:line` of the function that changes (not a class line). Grep the code for an idea before you write it, and skip it if it exists. | 15 ideas, 500 words | 8 |
-| contrarian | Read at least one project file. Break a usual assumption: turn it upside down, take an idea from a different field, remove a feature, make the extreme version, or change who does the work. Each idea removes or reverses a named feature or rule, not a plain convenience feature. Write "Breaks: <assumption>" for each idea. | 5 ideas, 200 words | 2 |
+| web | Search the internet one or two times for similar products. Then write ideas fast. Grep the code for each idea before you write it. On the line of each idea, write the full source URL, the `path:line` of the function that changes (not a class line), and `none: <the 2 grep patterns>`. Delete an idea that exists. Do not write "not checked". | 15 ideas, 500 words | 8 |
+| contrarian | Read one file of the app code (not the facts file), and name it on line 1 of your idea file. Break a usual assumption: turn it upside down, take an idea from a different field, remove a feature, make the extreme version, or change who does the work. Each idea removes or reverses a named feature or rule, not a plain convenience feature. Write "Breaks: <assumption>" for each idea. | 5 ideas, 200 words | 2 |
 
 Count your ideas and words before you write. Stop at the limit.
 
