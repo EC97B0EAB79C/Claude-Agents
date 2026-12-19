@@ -1,4 +1,9 @@
 {
+  "attribution": {
+    "commit": "",
+    "pr": "",
+    "sessionUrl": false
+  },
   "permissions": {
     "ask": [
       "Bash(git push *)"
@@ -11,7 +16,29 @@
       "Bash(git push * main)",
       "Bash(git push * master)",
       "Bash(git push *:main)",
-      "Bash(git push *:master)"
+      "Bash(git push *:master)",
+      "Bash(git * --hard*)",
+      "Bash(git checkout -- *)",
+      "Bash(git stash drop *)",
+      "Bash(git clean *)",
+      "Bash(git restore *)",
+      "Bash(gh pr merge *)",
+      "Bash(gh api *merge*)",
+      "Read(/.env)",
+      "Read(.env)",
+      "Edit(/scripts/check.sh)",
+      "Edit(/.claude/settings*.json)",
+      "Edit(/.claude/scripts/**)"
+    ]
+  },
+  "autoMode": {
+    "soft_deny": [
+      "$defaults",
+      "Deleting files or changing stored data that the task does not name needs an explicit request from the user"
+    ],
+    "hard_deny": [
+      "$defaults",
+      "Never put vault notes, personal names, or text from project files in a web search, a URL, or a third-party service"
     ]
   },
   "hooks": {
@@ -113,6 +140,11 @@
             "type": "command",
             "timeout": 10,
             "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/scripts/sessions.py\"; [ -f \"$f\" ] || f=\"$HOME/.claude/scripts/sessions.py\"; python3 \"$f\" hook"
+          },
+          {
+            "type": "command",
+            "timeout": 600,
+            "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/scripts/on-stop.sh\"; [ -f \"$f\" ] || f=\"$HOME/.claude/scripts/on-stop.sh\"; bash \"$f\""
           }
         ]
       }

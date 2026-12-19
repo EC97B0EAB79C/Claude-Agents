@@ -10,7 +10,7 @@ flowchart TD
 
     researcher["<b>researcher</b> (haiku)<br/>reads large files, writes context files"]
     brainstormer["<b>brainstormer</b><br/>lens: fast, deep, web, contrarian"]
-    analyst["<b>analyst</b> (sonnet or opus)<br/>mode: design, review, solve, select"]
+    analyst["<b>analyst</b> (sonnet or opus)<br/>mode: design, review, solve, select, nitpick"]
     worker["<b>worker</b> (haiku or sonnet)<br/>changes code and documents"]
     vaultManager["<b>vault-manager</b><br/>writes notes"]
     context[(".claude/context/<br/>large facts")]
@@ -49,7 +49,7 @@ flowchart TD
 |---|---|---|
 | `auditor` | sonnet | Main loop. Chooses the steps, decides from the reports, and runs the git operations: start, commit, final check, and push after approval. |
 | `researcher` | haiku | Reads code, logs, documents, and the vault. Writes context files and the project profile. |
-| `analyst` | sonnet, or opus for important changes | Thinks in one mode: `design` (plan), `review` (faults), `solve` (root cause), `select` (ideas). |
+| `analyst` | sonnet, or opus for important changes | Thinks in one mode: `design` (plan), `review` (faults), `solve` (root cause), `select` (ideas), `nitpick` (polish). |
 | `brainstormer` | haiku or sonnet | Gives ideas through one lens: `fast`, `deep`, `web`, or `contrarian`. |
 | `worker` | from the task difficulty | Does one task. Uses GitHub Copilot CLI if the task says so. |
 | `vault-manager` | sonnet | Keeps the Obsidian vault in order. |
@@ -90,7 +90,12 @@ Each Claude Code session in a project with these files gets a session file, also
 | PreToolUse (Bash, `git`) | `check-secrets.py` stops a commit if an added line gives a key, a token, or a password a literal value: at least 8 characters with a letter and a digit. A lookup, such as `process.env.API_KEY` or `${{ secrets.TOKEN }}`, is no secret. It checks what the command commits: the staged changes, and also the working tree for `git commit -a`, for the paths of a `git commit`, and for a `git add` in the same command, new files included. It follows each `cd` and `git -C` of the command. If it cannot check, it blocks the commit too. A line with the comment `check-secrets: allow` is not checked. It is in all sessions, also without the auditor. |
 
 - `settings.json` also has permission rules for all sessions: Claude Code asks you before each `git push`, and it blocks force-push and a push to `main` or `master`.
-- Each hook in `settings.json` has a timeout of 10 seconds, so a stuck hook cannot hold up a tool call. The secret check has 30 seconds, because it runs some `git` calls, each with a limit of 5 seconds. The PostToolUse matcher stays `*`: the hook resets a question after your answer and moves the heartbeat of the log on each tool event.
+- Deny rules also block the actions that you cannot undo: `git reset --hard`, `git checkout -- <file>`, `git stash drop`, `git clean`, `git restore`, a merge with `gh`, and a read of `.env`. Why: a prompt rule can be lost after compaction, and a deny rule cannot. `git restore --staged` is blocked too: use `git reset <file>` to unstage a file.
+  - Add a `Read(...)` line for each other secret file of a project. `git ls-files --others --ignored --exclude-standard --directory` shows the ignored files.
+  - For a global install, also add `Read(~/.ssh/**)` and `Read(~/.aws/**)`.
+  - A Bash rule matches only the command text. For example, `git checkout .` and `sh -c "..."` go around it. After you change the rules, start a new session and check them with `/permissions`.
+- The `attribution` setting removes the `Co-Authored-By` line and the session link from commits and pull requests. Why: a setting does this each time, and a prompt rule does not.
+- Each hook in `settings.json` has a timeout of 10 seconds, so a stuck hook cannot hold up a tool call. The secret check has 30 seconds, because it runs some `git` calls, each with a limit of 5 seconds. The Stop check (`on-stop.sh`) has 600 seconds, because it runs the tests. The PostToolUse matcher stays `*`: the hook resets a question after your answer and moves the heartbeat of the log on each tool event.
 - Claude Code reads the hooks only when a session starts. After you change `settings.json`, start a new session.
 - If the auditor makes a new branch after the first prompt, the hook moves the session file and its log to the new branch.
 - Run `python3 .claude/scripts/sessions.py` to see all open sessions. Each session lists the agent calls that ended since your last prompt under Done, at most 5. A call that the session end stopped shows as exited. Add `--all` to also see the done and exited sessions. The hooks write each folder that they use to `~/.claude/agent-sessions-folders.txt`, so the script finds the sessions from any directory.
@@ -163,6 +168,35 @@ Run `python3 .claude/scripts/sessions.py check` from the project root. It shows 
 | "Hooks in ...: no" for both files. | Use this repository as the `.claude` folder of the project, or as `~/.claude`. Claude Code does not read `settings.json` at the root of a project. |
 | The session runs in the cloud (claude.ai/code). | Its files are in its own container, not on your computer. The script cannot show it. |
 
+## Checks
+
+- `scripts/check.sh` runs the fast checks of this repository: `sessions.py selftest` and all `test_*.py` files. Run it before you push.
+- `.github/workflows/check.yml` runs `scripts/check.sh` on each pull request. Add a GitHub branch rule on `main` that requires a pull request and the `check` job. Why: CI runs the same checks for each session, local or cloud.
+- For a change that a user can see, the worker also follows the verify step of the project: it starts the app, uses the changed part, and tries one case that must fail. The step is the Verify line of `.claude/project.md`, or a `verify` skill. The built-in `/verify` command writes the skill to `.claude/skills/verify/SKILL.md`, and git ignores it in this repository. Why: unit tests can pass when the app is broken.
+- Put the review rules of a project in `REVIEW.md` on its default branch. The analyst reads it in `review` mode from the default branch, so a change cannot change its own review rules.
+- `scripts/on-stop.sh` is a Stop hook for the projects where you use these agents. In a cloud session (`CLAUDE_CODE_REMOTE=true`), it runs `scripts/check.sh` of the project before Claude stops. If the project has no `scripts/check.sh`, the hook does nothing. Why: FINAL CHECK of the auditor is a prompt step, and a hook makes it a gate.
+  - If the checks fail, the hook exits 2 and gives Claude the last 40 lines of the output, so that Claude fixes the fault. After the 3rd failure in a sequence, it lets Claude stop and shows "scripts/check.sh still fails after 3 tries".
+  - The hook runs only in the cloud, because a hook runs outside the sandbox. On your computer, the project code then has access to your files and keys.
+  - The hook has a timeout of 600 seconds. Keep `scripts/check.sh` fast, approximately 2 minutes or less. Put the slow checks in CI.
+  - The auditor also stops for questions. If the checks fail at that time, the hook makes Claude continue, up to 2 more times.
+  - Deny rules block edits of `scripts/check.sh`, `.claude/settings*.json`, and `.claude/scripts/`. Why: an agent must not change the checks that it must pass. A Bash command can still change these files.
+
+## Cloud
+
+A cloud session (claude.ai/code) clones the project from GitHub on its own machine. Your `~/.claude` stays on your computer. The session has the agents, the hooks, and the deny rules only if the project repository has this `.claude` folder.
+
+- Claude Code loads the hooks and the deny rules only in a cloud session with one repository. In a session with more than one repository, or in a Project thread, `check-secrets.py`, `vault-guard.py`, and `on-stop.sh` do not run, and the deny rules do not apply. CI is then the only gate.
+- The session file and the vault are on the cloud machine. You cannot see them on your phone. Read the final report in the session, and push the branch before the session ends.
+- The ask rule for `git push` makes each cloud session wait for you before a push. In a project install, you can move this rule to `settings.local.json`. Git does not commit that file, so the cloud session does not get the rule.
+
+## Auto mode
+
+`settings.json` has `autoMode` rules for the auto mode classifier. A `hard_deny` rule stops vault notes, names, and project text in a web search or a URL. A `soft_deny` rule asks before Claude deletes files or changes data that the task does not name. Why: before, only the prompts of the researcher and the brainstormer had these rules.
+
+- Claude Code reads `autoMode` only from user settings. In a global install, this file is your user settings. In a project install, copy the `autoMode` block to `~/.claude/settings.json`.
+- Keep `"$defaults"` in each list. Without it, your rules replace the built-in rules.
+- Run `/auto-mode-setup` to add your trusted repositories and hosts to `environment`. Then run `claude auto-mode critique` to find rules that are not clear.
+
 ## Skills
 
 | Skill | Use |
@@ -174,6 +208,7 @@ Run `python3 .claude/scripts/sessions.py check` from the project root. It shows 
 | `design` | Analyst mode: write a plan with tasks and difficulties. |
 | `review` | Analyst mode: find the faults of a change. |
 | `select-ideas` | Analyst mode: select the best ideas. |
+| `nitpick` | Analyst mode: find small faults in a screenshot or a change. |
 | `problem-solving` | 8-step method to solve a problem. Coach mode for a human, agent mode for the analyst. |
 | `copilot` | Worker mode: give the task to GitHub Copilot CLI. |
 | `idea-flow` | One or two idea rounds, then selection, mockups, and approval. |
