@@ -28,7 +28,7 @@ Updated: YYYY-MM-DD
 - Repos: (the path and the default branch of each repository)
 - Checks: (the formatter, the linter, and the command for one test class)
 - Full tests: (the command)
-- Check script: (scripts/check.sh if the project has it, or none. It runs all fast checks from a fresh clone.)
+- Check script: (scripts/check.sh if the project has it, or none. It runs all fast checks from a fresh clone. Write if it includes the full tests.)
 - Verify: (the commands that start the app with test data, and how to see a changed part, or none. Write "skill" if the project has a `verify` skill.)
 - Shared files: (the files that the project rules call shared, or none)
 - Mockups: (the mockup rules, or none)
