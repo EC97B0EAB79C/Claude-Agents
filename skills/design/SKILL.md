@@ -11,6 +11,7 @@ The plan is done when:
 - Each task section holds all the facts for its task. The worker reads only its own section.
 - Each task has a difficulty.
 - The base commit is the output of `git rev-parse HEAD`.
+- If the change is important and changes behavior, Task 1 writes acceptance tests that fail today. The tests check from the outside: end-to-end, property, or differential tests. They save the current output of the behavior that must stay the same. The Checks of Task 1 pass when the new tests fail for the right reason. The Limits of each later task name these tests and forbid changes to them. Why: the tests show what "done" means before the code exists.
 
 If the auditor names tasks of an existing plan to update, change only those tasks and the base commit.
 
@@ -25,6 +26,7 @@ If the auditor names tasks of an existing plan to update, change only those task
 Status: planned
 Base commit: (hash)
 Repos: (the path of each repository)
+Acceptance tests: (the test files of Task 1, or none)
 
 ## Goal
 (The goal and the limits from the auditor.)
@@ -35,7 +37,7 @@ Repos: (the path of each repository)
 ## Task 1: (title) [open]
 - **Goal**:
 - **Repository**:
-- **Context**: (facts with `path:line`, or context file paths)
+- **Context**: (facts with `path:line`, context file paths, or image paths)
 - **Files**:
 - **Limits**:
 - **Docs**: (or "none")

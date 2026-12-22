@@ -6,7 +6,7 @@
 set -euo pipefail
 
 vault_dir=${VAULT_DIR:-../vault}
-read_only_folders=(Daily template)
+read_only_folders=(template)  # Daily has no deny rule: the vault-guard.py hook decides, from the session folder.
 
 fail() { echo "Error: $*" >&2; exit 1; }
 
@@ -23,6 +23,7 @@ link_folder() {
 }
 
 # Give file tools access to the vault. Deny edits of the read-only folders, in the link and in the master.
+# Remove the Daily deny rules of older runs: a deny rule applies in every folder, also in a session in the vault.
 update_settings() {
   local claude_dir settings=settings.local.json
   claude_dir=$(realpath "$(dirname "$0")/..")
@@ -38,6 +39,8 @@ def add(key, entries):
     items += [entry for entry in entries if entry not in items]
 
 add("additionalDirectories", [vault, master])
+old_daily_rules = {f"{tool}(/{root}/Daily/**)" for tool in ("Edit", "Write") for root in (vault, master)}
+permissions["deny"] = [rule for rule in permissions.get("deny", []) if rule not in old_daily_rules]
 if "VAULT_DIR" in os.environ:  # Tell Claude where the vault is, for a global install
     settings.setdefault("env", {})["VAULT_DIR"] = vault
 # A leading double slash means an absolute path in a permission rule.

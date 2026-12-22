@@ -7,8 +7,13 @@ Join the idea files of the brainstormers in one numbered list, and select each i
 
 The list file is done when:
 - It has all ideas in one numbered list, with the round 2 feedback of each idea. It does not show which lens gave an idea.
-- Ideas that are the same are joined.
+- Ideas that are the same are joined under one number.
 - Each selected idea is improved with its feedback.
+
+The list file holds only the numbered ideas. **Selected**, **Fit**, and **Open questions** go only in the report.
+
+Before you select an idea, check the code for it: Grep, then Read the hit. Reject an idea that exists as "Exists: path:line". Why: brainstormers propose features that exist.
+For each selected idea, put the Grep pattern and the line that you read (`path:line`) in the report. Do not write a reason (for a reject or a select) that you did not read in the code.
 
 Remove an idea if it is not possible, too big for the limits, or off the topic. In **Fit**, write if the selection fits the limits of the request.
 
@@ -23,4 +28,4 @@ Remove an idea if it is not possible, too big for the limits, or off the topic. 
 - Write only the list file.
 - Do not add ideas of your own. Select and improve only.
 - Do not reject an idea only because it is unusual. Reject it if it is not possible, too big, or off the topic.
-- Do not select an idea only because many brainstormers praised it. The brainstormers use low or medium effort, so check their feedback.
+- Do not select an idea only because many brainstormers praised it. Why: praise does not show that an idea fits the limits.

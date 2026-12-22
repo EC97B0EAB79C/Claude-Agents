@@ -6,6 +6,7 @@ selected session; the detail of one session; and the running agents of all sessi
 narrower than NARROW_WIDTH, the list shows cards. The data comes from sessions.py; this file only draws it.
 """
 
+import bisect
 import curses
 import locale
 import os
@@ -13,12 +14,12 @@ import textwrap
 import time
 import unicodedata
 from collections import Counter
-from pathlib import Path
+from typing import NamedTuple
 
 import sessions
 from agent_tracking import (PROJECTS_ROOT, QUIET_AFTER, STATUS_LOOK, ToolCache, TranscriptFinder, agent_calls, caller_of,
                             calls_of, digest_lines, is_running, is_stuck, needs_you, quiet_times, run_time,
-                            running_agents, session_questions, skill_loads, waiting_sessions, with_calls)
+                            running_agents, session_questions, skill_loads, skills_of, waiting_sessions, with_calls)
 from seen_state import SEEN_FILE, SeenState
 
 REFRESH_MS = 2000
@@ -45,7 +46,9 @@ SHORT_LABELS = {"All/running agents": "Agents", "Done/exited": "Done", "Summary/
 DETAIL_KEYS = [("Tab", "Summary/Log"), ("↑↓", "Scroll"), ("q", "Back")]
 INBOX_KEYS = [("Enter", "Go to session"), ("n", "Back"), ("↑↓", "Move"), ("q", "Quit")]
 # The list has keys that the key bar cannot show in 40 columns, so "?" opens this overlay.
-HELP_KEYS = [("↑↓ j k", "Select, or scroll"), ("Enter", "Open detail, and mark its session seen"), ("m", "Mark all seen"),
+HELP_KEYS = [("↑↓ j k", "Select, or scroll"), ("Enter", "Open detail, and mark its session seen"),
+             ("← → h l", "Fold or unfold the agents and skills of the selected session: folded (▸), this turn, all turns"),
+             ("m", "Mark all seen"),
              ("x", "Delete the selected session, after y to confirm; not while it runs"), ("t", "All calls or running"),
              ("Tab", "Summary or Log"), ("g", "Running agents"), ("n", "Waiting inbox"), ("d", "Digest for a phone"), ("/", "Search"),
              ("f", "Filter by status"), ("s", "Change order"), ("a", "Show done, exited"), ("?", "This help"),
@@ -58,6 +61,9 @@ AGENT_KEYS = [("Enter", "Go to session"), ("g", "Back to sessions"), ("/", "Sear
 EFFORT_SHORT = {"medium": "med"}  # The model column has 11 columns: "sonnet:med".
 MIN_MODEL_WIDTH = 36  # Under this width, the agents view drops the model column too.
 STEPS = {curses.KEY_DOWN: 1, "j": 1, curses.KEY_UP: -1, "k": -1, curses.KEY_NPAGE: 10, curses.KEY_PPAGE: -10}
+# The levels of the agent tree of a session in the list. A new session shows its current turn.
+FOLDS = ["folded", "turn", "history"]
+FOLD_STEPS = {curses.KEY_LEFT: -1, "h": -1, curses.KEY_RIGHT: 1, "l": 1}
 
 # A line is (segments, row style). A segment is (text, style). A style is words such as
 # "bold yellow" or "black on_green". A row style colors the full row, for example the selected row.
@@ -75,8 +81,25 @@ def turn_nodes(session, seen_time=float("inf")):
     since = prompts[-1] if prompts else 0
     calls = [call for call in calls_of(session) if call["start"] >= since or is_running(call) or (call["end"] or 0) > seen_time]
     shown = {call["id"] for call in calls}
-    skills = [skill for skill in skill_loads(rows) if skill["start"] >= since or skill["call"] in shown]
+    skills = [skill for skill in skills_of(session) if skill["start"] >= since or skill["call"] in shown]
     return sorted(calls + skills, key=lambda node: node["start"])
+
+
+def history_turns(session):
+    """Return (prompt row, nodes) for each turn, newest first. A turn has the calls and skills that began
+    after its prompt and before the next prompt. The nodes before the first prompt have no prompt row."""
+    rows = session["rows"]
+    prompts = [row for row in rows if row[1] == "prompt"]
+    starts = [sessions.row_time(row) for row in prompts]
+    turns = [(None, [])] + [(row, []) for row in prompts]
+    for node in sorted(calls_of(session) + skills_of(session), key=lambda node: node["start"]):
+        turns[bisect.bisect_right(starts, node["start"])][1].append(node)
+    return [turn for turn in reversed(turns) if turn[0] or turn[1]]
+
+
+def has_tree(session):
+    """Say if the session has an agent call or a skill load in its log: only then the fold mark shows."""
+    return bool(calls_of(session) or skills_of(session))
 
 
 def call_tree(nodes, running_only):
@@ -84,8 +107,7 @@ def call_tree(nodes, running_only):
     With running_only, keep only the running calls, their skills, and the calls above them."""
     nodes, root = [dict(node, children=[]) for node in nodes], {"kind": "root", "children": []}
     for index, node in enumerate(nodes):
-        parents = [other for other in nodes[:index] if made_by(other, node)]
-        (parents[-1] if parents else root)["children"].append(node)
+        parent_of(node, nodes[:index], root)["children"].append(node)
     if running_only:
         keep_running(root)
     return flatten(root, "", " ")[1:]
@@ -97,6 +119,14 @@ def keep_running(node):
     node["children"] = [child for child in node["children"]
                         if (child["kind"] == "skill" and running) or (child["kind"] == "call" and keep_running(child))]
     return running or bool(node["children"])
+
+
+def parent_of(node, earlier, root):
+    """Return the last earlier call that can have made the node, else the root. A node with no caller
+    and no call id is of the main agent: it skips the search, which is slow in a long tree."""
+    if not node["caller"] and not node.get("call"):
+        return root
+    return next((call for call in reversed(earlier) if made_by(call, node)), root)
 
 
 def made_by(call, node):
@@ -139,8 +169,11 @@ def quiet_text(quiet):
 
 
 def new_rows(session, seen_time):
-    """Return the log rows that came after the last look."""
-    return [row for row in session["rows"] if sessions.row_time(row) > seen_time]
+    """Return the log rows that came after the last look. The hooks append the rows in time order, so the
+    search stops at the first row from the end that is not new: a screen asks this for each session."""
+    rows = session["rows"]
+    count = next((number for number, row in enumerate(reversed(rows)) if sessions.row_time(row) <= seen_time), len(rows))
+    return rows[len(rows) - count:]
 
 
 def node_is_new(node, seen_time):
@@ -272,7 +305,8 @@ def header_lines(app, width):
     """Return htop meters: sessions by status, agent calls today, and agent time today by model."""
     size = max(min(width // 3, 40), 10)
     counts = Counter(session["status"] for session in app.every)
-    calls = [call for s in app.every for call in calls_of(s) if call["start"] >= today_start()]
+    since = today_start()
+    calls = [call for s in app.every for call in calls_of(s) if call["start"] >= since]
     running, models = sum(map(is_running, calls)), model_times(calls)
     statuses = " ".join(f"{counts[s]} {text.lower()}" for s, (text, _) in STATUS_LOOK.items() if counts[s])
     model_text = "  ".join(f"{name} {sessions.duration(seconds)}" for name, seconds in models)
@@ -340,14 +374,20 @@ def empty_lines(app):
     return [([("  No sessions to show. Press a to show done and exited sessions, or change f or /.", "")], "")]
 
 
+# The fixed columns of a wide row: the new mark 2, the badge 7, the title 24, a space, NOW 30, and UPD 6. The
+# last column of the screen stays empty (see paint), so the NAME column gets the width less these and 1.
+WIDE_FIXED_WIDTH = 2 + 7 + 24 + 1 + 30 + 6 + 1
+
+
 def wide_list(app, width, height):
-    goal_width = max(width - 69, 10)
+    goal_width = max(width - WIDE_FIXED_WIDTH, 10)
 
     def row(session, row_style):
-        return [([new_mark(app.session_is_new(session)), badge(session["status"]), (fit(" " + session["title"], 23) + " ", "bold"),
+        return [([new_mark(app.session_is_new(session)), badge(session["status"]),
+                  (fit(f"{app.fold_mark(session)} {session['title']}", 23) + " ", "bold"),
                   (fit(sessions.label(session), goal_width), ""), (" ", ""), now_segment(session, 30, app.quiet_of(session)),
                   (sessions.clock(session["updated"])[:5].rjust(6), "dim")], row_style)]
-    head = f"{'':9}{fit(' SESSION', 24)}{fit('NAME', goal_width)}{fit(' NOW', 31)}   UPD"
+    head = f"{'':9}{fit('  SESSION', 24)}{fit('NAME', goal_width)}{fit(' NOW', 31)}   UPD"
     body, focus = list_body(app, row, width)
     panel = panel_lines(app.sessions[app.selected], width) if app.sessions and height >= PANEL_MIN_HEIGHT else []
     top = header_lines(app, width) + [BLANK, ([(head, "")], COLUMN_HEADER)]
@@ -376,8 +416,10 @@ def tier_note(app, width):
 
 def narrow_list(app, width):
     def card(session, row_style):
-        return [([new_mark(app.session_is_new(session)), badge(session["status"]), (" " + session["title"], "bold"),
-                  ("  " + sessions.clock(session["updated"]), "dim")], row_style),
+        clock = "  " + sessions.clock(session["updated"])
+        title = cut(session["title"], width - 1 - 2 - 7 - 3 - len(clock))  # The title makes room for the clock.
+        return [([new_mark(app.session_is_new(session)), badge(session["status"]),
+                  (f" {app.fold_mark(session)} {title}", "bold"), (clock, "dim")], row_style),
                 ([("     " + sessions.label(session), "")], row_style),
                 ([("     ", ""), now_segment(session, width - 6, app.quiet_of(session))], row_style)]
     body, focus = list_body(app, card, width)
@@ -389,27 +431,53 @@ def list_body(app, session_lines, width):
     session and its tree."""
     body, focus = [], None
     for index, session in enumerate(app.sessions):
-        start = len(body)
-        body += session_lines(session, SELECTED if index == app.selected else "")
-        tools = app.tools_of(session) if index == app.selected else {}
-        body += tree_lines(session, app.running_only, app.seen_time(session), app.quiet_of(session), tools, width)
-        if index == app.selected:
+        start, selected = len(body), index == app.selected
+        body += session_lines(session, SELECTED if selected else "")
+        body += session_tree(session, app.fold_of(session), app.tree_look(session, selected), width)
+        if selected:
             focus = (start, len(body) - 1)
     return body or empty_lines(app), focus
 
 
-def tree_lines(session, running_only, seen_time, quiet, tools, width):
-    """Return one line for each agent call and skill load since the last prompt, each call that ended
-    unseen, and a tool line under each
-    running call that has a tool in tools. quiet is {call id: quiet seconds} and tools is
-    {call id: (tool name, argument, seconds)} of the session."""
+class TreeLook(NamedTuple):
+    """What the tree lines of one session need from the app."""
+    running_only: bool
+    seen_time: float
+    quiet: dict  # {call id: quiet seconds}
+    tools: dict  # {call id: (tool name, argument, seconds)}, only for the selected session
+
+
+def session_tree(session, fold, look, width):
+    """Return the tree lines of the session for its fold: none, the current turn, or all turns, newest first.
+    The current turn has the calls and skills since the last prompt, and older calls that run or ended unseen."""
+    if fold == "folded":
+        return []
+    if fold == "turn":
+        return tree_lines(turn_nodes(session, look.seen_time), look, width)
     lines = []
-    for prefix, node in call_tree(turn_nodes(session, seen_time), running_only):
-        lines.append(([new_mark(node_is_new(node, seen_time)), node_badge(node), (" " + prefix, "dim")]
-                      + node_segments(node, quiet.get(node.get("id"))), ""))
-        if node.get("id") in tools and is_running(node):
-            lines.append(tool_line(prefix, tools[node["id"]], width))
+    for prompt, nodes in history_turns(session):
+        tree = tree_lines(nodes, look, width)
+        if tree or not look.running_only:
+            lines += ([prompt_line(prompt, look.seen_time, width)] if prompt else []) + tree
     return lines
+
+
+def tree_lines(nodes, look, width):
+    """Return one line for each call and skill in tree order, and a tool line under each running call that
+    has a tool in look.tools."""
+    lines = []
+    for prefix, node in call_tree(nodes, look.running_only):
+        lines.append(([new_mark(node_is_new(node, look.seen_time)), node_badge(node), (" " + prefix, "dim")]
+                      + node_segments(node, look.quiet.get(node.get("id"))), ""))
+        if node.get("id") in look.tools and is_running(node):
+            lines.append(tool_line(prefix, look.tools[node["id"]], width))
+    return lines
+
+
+def prompt_line(row, seen_time, width):
+    """Return the line of a prompt in the history: its time and its text."""
+    return ([new_mark(sessions.row_time(row) > seen_time), (" YOU   ", "yellow"),
+             (cut(f" {row[0][11:16]} {row[4]}", max(width - 10, 10)), "")], "")
 
 
 def tool_line(prefix, tool, width):
@@ -453,8 +521,10 @@ def call_outcome(call):
 def detail_view(app, width):
     session = app.sessions[app.selected]
     tabs = [(f" {name} ", SELECTED if app.tab == name.lower() else "dim") for name in ("Summary", "Log")]
-    top = [([badge(session["status"]), (" " + sessions.label(session), "bold"), (f"  {session['title']}", ""),
-             (f"  updated {sessions.clock(session['updated'])}", "dim")], ""),
+    updated, title = f"  updated {sessions.clock(session['updated'])}", f"  {session['title']}"
+    room = width - 1 - 7 - 1 - len(title) - len(updated)  # The label makes room for the title and the time.
+    top = [([badge(session["status"]), (" " + cut(sessions.label(session), max(room, 0)), "bold"), (title, ""),
+             (updated, "dim")], ""),
            ([tabs[0], (" ", ""), tabs[1]], ""), BLANK]
     body = summary_lines(session, width) if app.tab == "summary" else log_lines(session["rows"])
     return top, body, None, key_bar(app, DETAIL_KEYS, width)
@@ -702,7 +772,9 @@ class App:
         self.inbox_selected = 0
         self.agent_selected = 0  # The agents view has its own index: its rows are agents, not sessions.
         self.running_only = False
+        self.folds = {}  # session path -> index in FOLDS, for the sessions that the user folded or unfolded
         self.show_done, self.query, self.typing, self.status_filter = False, "", False, None
+        self.loaded_with = None  # The list_settings of the last reload.
         self.every, self.sessions = [], []
         self.sort_index = 0  # In sessions.SORT_ORDERS. It stays when the filter or the search changes.
 
@@ -710,8 +782,13 @@ class App:
     def sort_order(self):
         return sessions.SORT_ORDERS[self.sort_index]
 
+    def list_settings(self):
+        """Return the settings that choose and order the sessions of the list. A change needs a reload."""
+        return self.show_done, self.sort_order, self.status_filter, self.query
+
     def reload(self, keep=None):
         """Read the session files again. Keep the same session selected, or select the session at path keep."""
+        self.loaded_with = self.list_settings()
         path = keep or (self.sessions[self.selected]["path"] if self.sessions else None)
         self.folders, every, shown = self.load_sessions(self.show_done, self.sort_order)
         self.every = with_calls(every)
@@ -724,6 +801,25 @@ class App:
 
     def quiet_of(self, session):
         return self.quiet.get(session["path"], {})
+
+    def fold_of(self, session):
+        return FOLDS[self.folds.get(session["path"], FOLDS.index("turn"))]
+
+    def fold_mark(self, session):
+        """Return ▸ for a folded tree, ▾ for an open tree, or a space for a session without a tree."""
+        if not has_tree(session):
+            return " "
+        return "▸" if self.fold_of(session) == "folded" else "▾"
+
+    def fold(self, step):
+        """Fold the tree of the selected session one level (step -1), or unfold it one level (step 1)."""
+        path = self.sessions[self.selected]["path"]
+        level = FOLDS.index(self.fold_of(self.sessions[self.selected])) + step
+        self.folds[path] = max(0, min(level, len(FOLDS) - 1))
+
+    def tree_look(self, session, selected):
+        return TreeLook(self.running_only, self.seen_time(session), self.quiet_of(session),
+                        self.tools_of(session) if selected else {})
 
     def tools_of(self, session):
         """Return {call id: (tool name, argument, seconds)} for the running calls of the session. It reads the
@@ -741,7 +837,11 @@ class App:
         return found
 
     def shows_tools(self):
-        return self.view == "list" and bool(self.sessions) and bool(self.tools_of(self.sessions[self.selected]))
+        """Say if the list shows a tool line: the selected session has one, and its tree is not folded."""
+        if self.view != "list" or not self.sessions:
+            return False
+        session = self.sessions[self.selected]
+        return self.fold_of(session) != "folded" and bool(self.tools_of(session))
 
     def stuck_count(self):
         return sum(is_stuck(seconds) for calls in self.quiet.values() for seconds in calls.values())
@@ -814,6 +914,8 @@ class App:
             return False
         elif key in STEPS:
             self.move(STEPS[key])
+        elif key in FOLD_STEPS and self.view == "list" and self.sessions:
+            self.fold(FOLD_STEPS[key])
         elif key in ("\n", "\r", curses.KEY_ENTER) and self.view == "agents":
             self.open_agent()
         elif key in ("\n", "\r", curses.KEY_ENTER) and self.view == "inbox":
@@ -946,6 +1048,19 @@ def paint(window, lines, style):
     window.refresh()
 
 
+def read_keys(window):
+    """Return the keys of the user: wait REFRESH_MS for the first key, then take the keys that already wait.
+    So a burst of keys, for example a held j, gives one draw and not one draw for each key."""
+    keys = []
+    window.timeout(REFRESH_MS)
+    while True:
+        try:
+            keys.append(window.get_wch())
+        except curses.error:
+            return keys  # No more keys, or no key before the timeout: draw again.
+        window.timeout(0)
+
+
 def run(window):
     if curses.has_colors():
         curses.use_default_colors()
@@ -953,21 +1068,19 @@ def run(window):
         curses.curs_set(0)
     except curses.error:
         pass  # Some terminals cannot hide the cursor.
-    window.timeout(REFRESH_MS)
-    style, app, lines = make_style(), App(seen=SeenState(SEEN_FILE, time.time())), []
+    style, app, lines, loaded = make_style(), App(seen=SeenState(SEEN_FILE, time.time())), [], 0.0
     while True:
         height, width = window.getmaxyx()
         try:
-            app.reload()
+            # Read the files only each REFRESH_MS, or when a key changed the list: a key that moves only draws.
+            if time.monotonic() - loaded >= REFRESH_MS / 1000 or app.list_settings() != app.loaded_with:
+                app.reload()
+                loaded = time.monotonic()
             lines, app.first = compose(build_screen(app, width, height), height, app.first)
         except (IndexError, ValueError):
             pass  # A file in the middle of a write: keep the last good screen.
         paint(window, lines, style)
-        try:
-            key = window.get_wch()
-        except curses.error:
-            continue  # No key before the timeout: draw again with new data.
-        if not app.handle(key):
+        if not all(app.handle(key) for key in read_keys(window)):
             return
 
 

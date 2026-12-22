@@ -10,7 +10,7 @@ flowchart TD
 
     researcher["<b>researcher</b> (haiku)<br/>reads large files, writes context files"]
     brainstormer["<b>brainstormer</b><br/>lens: fast, deep, web, contrarian"]
-    analyst["<b>analyst</b> (sonnet or opus)<br/>mode: design, review, solve, select"]
+    analyst["<b>analyst</b> (sonnet or opus)<br/>mode: design, review, solve, select, nitpick"]
     worker["<b>worker</b> (haiku or sonnet)<br/>changes code and documents"]
     vaultManager["<b>vault-manager</b><br/>writes notes"]
     context[(".claude/context/<br/>large facts")]
@@ -49,7 +49,7 @@ flowchart TD
 |---|---|---|
 | `auditor` | sonnet | Main loop. Chooses the steps, decides from the reports, and runs the git operations: start, commit, final check, and push after approval. |
 | `researcher` | haiku | Reads code, logs, documents, and the vault. Writes context files and the project profile. |
-| `analyst` | sonnet, or opus for important changes | Thinks in one mode: `design` (plan), `review` (faults), `solve` (root cause), `select` (ideas). |
+| `analyst` | sonnet, or opus for important changes | Thinks in one mode: `design` (plan), `review` (faults), `solve` (root cause), `select` (ideas), `nitpick` (polish). |
 | `brainstormer` | haiku or sonnet | Gives ideas through one lens: `fast`, `deep`, `web`, or `contrarian`. |
 | `worker` | from the task difficulty | Does one task. Uses GitHub Copilot CLI if the task says so. |
 | `vault-manager` | sonnet | Keeps the Obsidian vault in order. |
@@ -90,7 +90,12 @@ Each Claude Code session in a project with these files gets a session file, also
 | PreToolUse (Bash, `git`) | `check-secrets.py` stops a commit if an added line gives a key, a token, or a password a literal value: at least 8 characters with a letter and a digit. A lookup, such as `process.env.API_KEY` or `${{ secrets.TOKEN }}`, is no secret. It checks what the command commits: the staged changes, and also the working tree for `git commit -a`, for the paths of a `git commit`, and for a `git add` in the same command, new files included. It follows each `cd` and `git -C` of the command. If it cannot check, it blocks the commit too. A line with the comment `check-secrets: allow` is not checked. It is in all sessions, also without the auditor. |
 
 - `settings.json` also has permission rules for all sessions: Claude Code asks you before each `git push`, and it blocks force-push and a push to `main` or `master`.
-- Each hook in `settings.json` has a timeout of 10 seconds, so a stuck hook cannot hold up a tool call. The secret check has 30 seconds, because it runs some `git` calls, each with a limit of 5 seconds. The PostToolUse matcher stays `*`: the hook resets a question after your answer and moves the heartbeat of the log on each tool event.
+- Deny rules also block the actions that you cannot undo: `git reset --hard`, `git checkout -- <file>`, `git stash drop`, `git clean`, `git restore`, a merge with `gh`, and a read of `.env`. Why: a prompt rule can be lost after compaction, and a deny rule cannot. `git restore --staged` is blocked too: use `git reset <file>` to unstage a file.
+  - Add a `Read(...)` line for each other secret file of a project. `git ls-files --others --ignored --exclude-standard --directory` shows the ignored files.
+  - For a global install, also add `Read(~/.ssh/**)` and `Read(~/.aws/**)`.
+  - A Bash rule matches only the command text. For example, `git checkout .` and `sh -c "..."` go around it. After you change the rules, start a new session and check them with `/permissions`.
+- The `attribution` setting removes the `Co-Authored-By` line and the session link from commits and pull requests. Why: a setting does this each time, and a prompt rule does not.
+- Each hook in `settings.json` has a timeout of 10 seconds, so a stuck hook cannot hold up a tool call. The secret check has 30 seconds, because it runs some `git` calls, each with a limit of 5 seconds. The Stop check (`on-stop.sh`) has 600 seconds, because it runs the tests. The PostToolUse matcher stays `*`: the hook resets a question after your answer and moves the heartbeat of the log on each tool event.
 - Claude Code reads the hooks only when a session starts. After you change `settings.json`, start a new session.
 - If the auditor makes a new branch after the first prompt, the hook moves the session file and its log to the new branch.
 - Run `python3 .claude/scripts/sessions.py` to see all open sessions. Each session lists the agent calls that ended since your last prompt under Done, at most 5. A call that the session end stopped shows as exited. Add `--all` to also see the done and exited sessions. The hooks write each folder that they use to `~/.claude/agent-sessions-folders.txt`, so the script finds the sessions from any directory.
@@ -111,10 +116,10 @@ web / export-csv                     WORKING          updated 05:07
 
 ### Full-screen view
 
-Run `python3 .claude/scripts/sessions.py tui` to see the sessions full screen, as in htop. The screen shows new data every 2 seconds. On Windows, first run `pip install windows-curses`.
+Run `python3 .claude/scripts/sessions.py tui` to see the sessions full screen, as in htop. The screen shows new data every 2 seconds. A key draws the screen again at once, but it reads the session files only when it changes the list: the search, the filter, the order, or the done and exited sessions. When you hold a key, the screen shows the result of all keys in one draw. The viewer parses the time of each log row only one time. On Windows, first run `pip install windows-curses`.
 
 The screen has four views:
-- **List**: one row for each session, with the most urgent session at the top. Under each session, a tree shows its agent calls and skill loads since the last prompt. A call that ended before the last prompt stays until you open or mark the session. The panel under the list shows the selected session: the goal, what it needs from you, the last result, and the last item of Done and Decisions. If the terminal is narrower than 100 columns, the list shows one card for each session.
+- **List**: one row for each session, with the most urgent session at the top. Under each session, a tree shows its agent calls and skill loads since the last prompt. A call that ended before the last prompt stays until you open or mark the session. Press ← (or h) to fold the tree of the selected session, and → (or l) to unfold it. Each session has three levels: folded (▸ before the title), this turn (the default, ▾), and all turns. All turns shows each of your prompts (YOU in the ST column), newest first, with the tree of its agent calls and skill loads. With t, all turns shows only the turns with a running agent. The viewer keeps the level of each session until it stops. The panel under the list shows the selected session: the goal, what it needs from you, the last result, and the last item of Done and Decisions. If the terminal is narrower than 100 columns, the list shows one card for each session.
 - **Tree rows in the list**: the ST column shows AGENT for a subagent call and SKILL for a skill load. AGENT is white on blue while the agent runs, blue when it is done, and red when it failed or the session ended it (exited). A call that an agent started is under that agent. ▶ shows a running call, ✓ shows a call that is done, and ✗ shows a failed or exited call. ◆ shows a skill under the agent that loaded it. The skills that an agent file preloads are on one line. The color of the agent name shows the model: cyan for haiku, blue for sonnet, magenta for opus, and green for fable. The model is the model that ran the call, also for a call with the default model.
 - **Running agents** (key g): all running agents of all sessions in one list, the longest run first. The columns are the agent, its model and effort, the session title, the task, and the run time. Below 100 columns, the task is dropped, and below 36 columns the model too. A line below the list names the open sessions that run no agent. Done and waiting agents are not listed.
 - **Waiting inbox** (key n): only the sessions that wait for you, the longest wait first. Each entry shows the wait time and the time it began, the goal, all open questions (the ask rows after your last prompt without an answered row, else the Needs you text of an older log), and the agent calls that ended in the current turn. Enter shows the session in the list, n goes back, and q stops the script. Below 100 columns, the entries are cards without the heading lines and the ended calls.
@@ -133,6 +138,7 @@ The meters at the top show the sessions by status, the agent calls of today, and
 | Key | Action |
 |-----|--------|
 | ↑ ↓, j k, Page Up, Page Down | Select a session. In the detail view, scroll. |
+| ← →, h l | Fold or unfold the tree of the selected session: folded, this turn, all turns. In the list only. |
 | Enter | Open the detail view of the selected session, and mark its session as seen. |
 | m | Mark all sessions as seen: removes all `*` marks and the count in the header. In the list only. |
 | x | Delete the selected session: the `.md` file and its `.log` file, and its entry in the seen file. The key bar asks `Delete <name>? y/n`, and only y deletes. A session that runs (Status working, not stale) is refused with a message. Only files in the sessions folder are removed. In the list only. |
@@ -162,6 +168,35 @@ Run `python3 .claude/scripts/sessions.py check` from the project root. It shows 
 | "Hooks in ...: no" for both files. | Use this repository as the `.claude` folder of the project, or as `~/.claude`. Claude Code does not read `settings.json` at the root of a project. |
 | The session runs in the cloud (claude.ai/code). | Its files are in its own container, not on your computer. The script cannot show it. |
 
+## Checks
+
+- `scripts/check.sh` runs the fast checks of this repository: `sessions.py selftest` and all `test_*.py` files. Run it before you push.
+- `.github/workflows/check.yml` runs `scripts/check.sh` on each pull request. Add a GitHub branch rule on `main` that requires a pull request and the `check` job. Why: CI runs the same checks for each session, local or cloud.
+- For a change that a user can see, the worker also follows the verify step of the project: it starts the app, uses the changed part, and tries one case that must fail. The step is the Verify line of `.claude/project.md`, or a `verify` skill. The built-in `/verify` command writes the skill to `.claude/skills/verify/SKILL.md`, and git ignores it in this repository. Why: unit tests can pass when the app is broken.
+- Put the review rules of a project in `REVIEW.md` on its default branch. The analyst reads it in `review` mode from the default branch, so a change cannot change its own review rules.
+- `scripts/on-stop.sh` is a Stop hook for the projects where you use these agents. In a cloud session (`CLAUDE_CODE_REMOTE=true`), it runs `scripts/check.sh` of the project before Claude stops. If the project has no `scripts/check.sh`, the hook does nothing. Why: FINAL CHECK of the auditor is a prompt step, and a hook makes it a gate.
+  - If the checks fail, the hook exits 2 and gives Claude the last 40 lines of the output, so that Claude fixes the fault. After the 3rd failure in a sequence, it lets Claude stop and shows "scripts/check.sh still fails after 3 tries".
+  - The hook runs only in the cloud, because a hook runs outside the sandbox. On your computer, the project code then has access to your files and keys.
+  - The hook has a timeout of 600 seconds. Keep `scripts/check.sh` fast, approximately 2 minutes or less. Put the slow checks in CI.
+  - The auditor also stops for questions. If the checks fail at that time, the hook makes Claude continue, up to 2 more times.
+  - Deny rules block edits of `scripts/check.sh`, `.claude/settings*.json`, and `.claude/scripts/`. Why: an agent must not change the checks that it must pass. A Bash command can still change these files.
+
+## Cloud
+
+A cloud session (claude.ai/code) clones the project from GitHub on its own machine. Your `~/.claude` stays on your computer. The session has the agents, the hooks, and the deny rules only if the project repository has this `.claude` folder.
+
+- Claude Code loads the hooks and the deny rules only in a cloud session with one repository. In a session with more than one repository, or in a Project thread, `check-secrets.py`, `vault-guard.py`, and `on-stop.sh` do not run, and the deny rules do not apply. CI is then the only gate.
+- The session file and the vault are on the cloud machine. You cannot see them on your phone. Read the final report in the session, and push the branch before the session ends.
+- The ask rule for `git push` makes each cloud session wait for you before a push. In a project install, you can move this rule to `settings.local.json`. Git does not commit that file, so the cloud session does not get the rule.
+
+## Auto mode
+
+`settings.json` has `autoMode` rules for the auto mode classifier. A `hard_deny` rule stops vault notes, names, and project text in a web search or a URL. A `soft_deny` rule asks before Claude deletes files or changes data that the task does not name. Why: before, only the prompts of the researcher and the brainstormer had these rules.
+
+- Claude Code reads `autoMode` only from user settings. In a global install, this file is your user settings. In a project install, copy the `autoMode` block to `~/.claude/settings.json`.
+- Keep `"$defaults"` in each list. Without it, your rules replace the built-in rules.
+- Run `/auto-mode-setup` to add your trusted repositories and hosts to `environment`. Then run `claude auto-mode critique` to find rules that are not clear.
+
 ## Skills
 
 | Skill | Use |
@@ -173,6 +208,7 @@ Run `python3 .claude/scripts/sessions.py check` from the project root. It shows 
 | `design` | Analyst mode: write a plan with tasks and difficulties. |
 | `review` | Analyst mode: find the faults of a change. |
 | `select-ideas` | Analyst mode: select the best ideas. |
+| `nitpick` | Analyst mode: find small faults in a screenshot or a change. |
 | `problem-solving` | 8-step method to solve a problem. Coach mode for a human, agent mode for the analyst. |
 | `copilot` | Worker mode: give the task to GitHub Copilot CLI. |
 | `idea-flow` | One or two idea rounds, then selection, mockups, and approval. |
@@ -186,9 +222,13 @@ The `vault-manager` agent keeps an Obsidian vault in order. It has five subcomma
 1. Run `.claude/scripts/link-vault.sh [--create] MASTER_VAULT` from the project root.
 2. Ask `vault-manager` to run `first-run`.
 
-The script links the vault folders into `../vault/`. To use another folder, for example in a global `~/.claude` install, set `VAULT_DIR` to an absolute path. It writes `../vault/.gitignore`, so git ignores all notes. It also adds the vault paths and the read-only rules to `settings.local.json`, so that git does not see your paths. For a global install, it writes them to `~/.claude/settings.json`.
+The script links the vault folders into `../vault/`. To use another folder, for example in a global `~/.claude` install, set `VAULT_DIR` to an absolute path. It writes `../vault/.gitignore`, so git ignores all notes. It also adds the vault paths and the deny rules for `template` to `settings.local.json`, so that git does not see your paths. For a global install, it writes them to `~/.claude/settings.json`.
+
+`Daily` is read only, except in a session that runs in the vault: the vault folder, the master vault, or a folder in them. A deny rule applies in all folders, so the hook `.claude/scripts/vault-guard.py` decides for `Daily`. It stops each Edit, Write, MultiEdit, and NotebookEdit in `Daily`, unless the session runs in the vault. The hook does not stop a Bash command that writes a file. If you ran `link-vault.sh` before this change, run it again: it removes the old Daily deny rules, which block a session in the vault too.
 
 Two scripts help agents find notes without an LLM:
 
 - `.claude/scripts/vault-index.py ../vault` runs once each day. It writes `Agent/index.md` with the index date and one line for each note, with the `summary:` from its frontmatter. Agents search the index with `rg` and do not read all of it. When an agent changes a summary, it appends a new line to the index. The daily run removes these lines. It also moves the entries of earlier days from `Agent/daily-log.md` to `Agent/update-log.md`, with one line for each date and note.
 - `.claude/scripts/vault-outline.py NOTE` shows the H1 to H3 headings of a note with their lines. Agents read only the section that they need.
+
+For a task that needs one or two notes, an agent searches the index and the notes itself. For many notes or a broad search, it sends the researcher (haiku). The researcher reads the notes and returns only the facts that the task needs, so the context of the main session stays small. For work history, agents read the daily notes and take the date of each entry from the name of the daily note, not from the file date.

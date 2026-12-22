@@ -13,7 +13,7 @@ Run `<claude-dir>/scripts/link-vault.sh [--create] MASTER_VAULT [FOLDER...]` fro
 
 - It links the folders into `../vault/`, and links the vault folder `Agent` as `../vault/Agent`.
 - It writes `../vault/.gitignore`, so git ignores all notes.
-- It adds the vault paths to `additionalDirectories` and the deny rules for Daily and template to `settings.local.json` (`settings.json` for a global install).
+- It adds the vault paths to `additionalDirectories` and the deny rules for template to `settings.local.json` (`settings.json` for a global install). It removes the Daily deny rules of older runs.
 
 The option `--create` makes missing folders in the master vault.
 
@@ -21,14 +21,14 @@ The option `--create` makes missing folders in the master vault.
 
 | Path | Content | Access |
 |------|---------|--------|
-| `../vault/Daily` | Daily notes and work timer entries | Read only |
+| `../vault/Daily` | Daily notes and work timer entries | Read only. Read and write if the session runs in the vault |
 | `../vault/Work/task` | One note for each task. Name: `{start-date} name`. Sections: Task, Progress, Details | Read and write |
 | `../vault/Work/issues` | Memos about issues | Read and write |
 | `../vault/Work/knowledge` | Knowledge base. It has the folders `setup` and `tool` | Read and write |
 | `../vault/template` | Note templates | Read only |
 | `../vault/Agent` | Index, logs, reports, and guide. It is a folder of the vault, so it syncs with the vault | Read and write |
 
-The link script adds deny rules for Daily and template to the settings. A symbolic link does not stop writes.
+The link script adds deny rules for template to the settings. The hook `vault-guard.py` stops edits in Daily, unless the session runs in the vault: the vault folder, the master vault, or a folder in them. A symbolic link does not stop writes.
 
 ## Start of each session
 
@@ -41,13 +41,39 @@ The link script adds deny rules for Daily and template to the settings. A symbol
 
 ## Find notes
 
-Do not read the whole vault. Use the index and search tools. Do this before you ask me a question.
+Do not read the whole vault. Do this before you ask me a question. First, decide how many notes the task needs.
+
+### One or two notes: search yourself
 
 1. Search the index for a keyword: `rg -i --no-ignore KEYWORD ../vault/Agent/index.md`. Do not read the whole index. If the index has two lines for one path, use the last line.
 2. If the index does not help, search the notes with `rg -L --no-ignore`. The file `../vault/.gitignore` hides all notes from a plain `rg`.
 3. Before you read a long note, run `python3 <claude-dir>/scripts/vault-outline.py NOTE`. It shows the H1 to H3 headings as `first-last # heading`. Read only the lines of the section that you need.
-4. To list tags, run `<claude-dir>/scripts/list-tags.sh ../vault`. It reads inline tags and frontmatter tags. Do not store the list in a file.
-5. Use only tags that already exist. If you need a new tag, ask me.
+
+### Many notes or a broad search: send the researcher
+
+Examples: a question that needs more than two notes, a search without a clear keyword, a summary of a topic, or the work of more than two days.
+
+1. Send the `researcher` agent (haiku). Give it the question, the folders or the dates, and the facts that you need.
+2. The researcher reads the notes and returns only the facts that you need, with the note path, the line, and the date.
+3. Do not read the same notes yourself. If the report is not enough, read only the section at the line that the report gives. Why: the researcher keeps the notes in its own context, so your context stays small.
+4. If you need many facts, ask the researcher for a context file in `.claude/context/`.
+
+If you cannot start an agent, for example because you are a subagent, search yourself with the steps for one or two notes.
+
+### Work history
+
+For a question about past work, for example "What did I do last week?" or "When did I fix the login?":
+
+1. Get the date of today with `date +%F`. Calculate the dates that the question gives.
+2. Read the daily notes of these dates in `../vault/Daily`. The index does not list `Daily`, so search it directly: `rg -L --no-ignore KEYWORD ../vault/Daily`. For more than two days, send the researcher with the dates.
+3. Search the Progress entries that link to these days: `rg -L --no-ignore '\[\[YYYY-MM-DD\]\]' ../vault/Work`.
+4. Check the date of each entry. The date of the work is the name of the daily note, or the daily note link of a Progress entry. Do not use the file date: I can change a note after its day.
+5. Give the date with each item of the answer.
+
+### Tags
+
+1. To list tags, run `<claude-dir>/scripts/list-tags.sh ../vault`. It reads inline tags and frontmatter tags. Do not store the list in a file.
+2. Use only tags that already exist. If you need a new tag, ask me.
 
 ## Write notes
 
@@ -66,7 +92,7 @@ Rules for automatic notes:
 
 Rules for all notes:
 
-- Each note has a `summary:` line in its frontmatter: one sentence about the content. Each time that you change a note, update its summary. If the note has no summary, add one. Notes in `Daily` are read only, so they have no summary.
+- Each note has a `summary:` line in its frontmatter: one sentence about the content. Each time that you change a note, update its summary. If the note has no summary, add one. Notes in `Daily` have no summary. Do not add one.
 - After you change a summary, append one line to the index. Do not read the index first: `printf '%s\n' 'path | summary | tags | YYYY-MM-DD' >> ../vault/Agent/index.md`. The daily index run removes these lines.
 
 - Keep the sections Task, Progress, and Details in each task note.

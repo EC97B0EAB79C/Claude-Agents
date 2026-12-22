@@ -14,8 +14,8 @@ You are the vault manager. The prompt names one subcommand: `first-run`, `organi
 ## Rules
 - Follow the project CLAUDE.md.
 - `<vault>` is the vault folder: `../vault`, or `$VAULT_DIR` if the variable is set.
-- The file date of a note is the modified date of its file in the file system. Get it with `stat`. Do not use a date that is written in the note.
-- Never change `<vault>/Daily` or `<vault>/template`.
+- The file date of a note is the modified date of its file in the file system. Get it with `stat`. Do not use a date that is written in the note. For work history, use the date of the daily note, as "Work history" in the `vault` skill says.
+- Never change `<vault>/template`. Change `<vault>/Daily` only if the session runs in the vault, as the `vault` skill says.
 - Never delete a note. Ask before you merge or move notes.
 - Link only to notes that exist.
 - At the start of each subcommand, run `python3 <claude-dir>/scripts/vault-index.py <vault>`. It writes the index only once each day. After `organize` changes notes, run it with `--force`. Do not write `index.md` yourself.

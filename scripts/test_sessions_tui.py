@@ -361,6 +361,11 @@ class ToolLineTest(unittest.TestCase):
         text = "\n".join(screen_text(app, 120))
         self.assertEqual(text.count("⚙ Edit"), 1)
 
+    def test_folded_session_shows_no_tool_line_or_note(self):
+        app = self.tool_app()
+        app.handle("h")
+        self.assertNotIn("⚙", "\n".join(screen_text(app, 120)))
+
     def test_tool_note_and_help(self):
         app = self.tool_app()
         self.assertIn("a guess from the last tool call without result", "\n".join(screen_text(app, 120)))
@@ -368,9 +373,6 @@ class ToolLineTest(unittest.TestCase):
         app.help = True
         self.assertIn("⚙", "\n".join(screen_text(app, 40)))
 
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class LayoutGapTest(unittest.TestCase):
@@ -572,3 +574,130 @@ class DeleteSessionTest(unittest.TestCase):
         app.handle("y")
         self.assertTrue(outside.exists())
         self.assertIn("outside", app.notice)
+
+
+def history_session():
+    """Return a session with two turns: an older turn with one ended call, and the current turn with a running call."""
+    session = make_session("tests", calls=[("tester", "sonnet:medium", "run integration tests", 600)])
+    session["rows"][:0] = [[stamp(3000), "prompt", "-", "you", "Add the CSV export", ""],
+                           [stamp(2900), "start", "#old1", "researcher (haiku:low)", "find date rules", ""],
+                           [stamp(2800), "end", "#old1", "researcher @a1", "run 2m", "Dates use ISO 8601", "haiku"],
+                           [stamp(1300), "prompt", "-", "you", "Now run the tests", ""]]
+    return session
+
+
+class FoldTest(unittest.TestCase):
+    def test_right_shows_all_turns_newest_first_and_left_folds(self):
+        app = make_app(history_session(), SESSIONS[1])
+        self.assertNotIn("find date rules", "\n".join(screen_text(app, 120)))
+        app.handle(sessions_tui.curses.KEY_RIGHT)
+        text = "\n".join(screen_text(app, 120))
+        order = [text.index(part) for part in ("Now run the tests", "tester (sonnet:medium) run integration tests",
+                                               "Add the CSV export", "find date rules")]
+        self.assertEqual(order, sorted(order))
+        app.handle(sessions_tui.curses.KEY_LEFT)
+        app.handle("h")
+        text = "\n".join(screen_text(app, 120))
+        self.assertNotIn("tester (sonnet:medium)", text)
+        self.assertIn("▸ tests", text)
+        self.assertIn("fix rounding", text)  # The other session keeps its tree.
+        app.handle("h")  # Folded is the lowest level.
+        app.handle("l")
+        self.assertIn("tester (sonnet:medium)", "\n".join(screen_text(app, 40)))
+
+    def test_fold_stays_after_reload_and_move(self):
+        app = make_app(history_session(), SESSIONS[1])
+        app.handle("h")
+        app.handle("j")
+        app.reload()
+        self.assertEqual([app.fold_of(session) for session in app.sessions], ["folded", "turn"])
+
+    def test_running_only_history_shows_only_turns_with_running_calls(self):
+        app = make_app(history_session())
+        app.handle("l")
+        app.handle("t")
+        text = "\n".join(screen_text(app, 120))
+        self.assertIn("Now run the tests", text)
+        self.assertNotIn("Add the CSV export", text)
+
+    def test_mark_only_for_a_session_with_a_tree(self):
+        app = make_app(*SESSIONS)
+        rows = [line for line in screen_text(app, 120) if "WORK" in line]
+        self.assertIn("▾ tests", rows[0])
+        self.assertNotRegex(rows[2], "[▸▾]")
+
+    def test_help_lists_fold(self):
+        app = make_app(*SESSIONS)
+        app.handle("?")
+        self.assertIn("Fold or unfold", "\n".join(screen_text(app, 120)))
+
+
+class ClockTest(unittest.TestCase):
+    """The updated time must show in full: the last column of the screen stays empty."""
+
+    def test_list_rows_end_with_the_full_time(self):
+        app = make_app(*SESSIONS)
+        clock = sessions.clock(SESSIONS[0]["updated"])
+        for width in (100, 120, 160):
+            lines = screen_text(app, width)
+            rows = [line for line in lines if "WORK" in line]
+            self.assertTrue(all(line.endswith(clock) and len(line) < width for line in rows), rows)
+            head = next(line for line in lines if "SESSION" in line)
+            self.assertTrue(head.endswith("UPD") and len(head) < width)
+
+    def test_long_title_keeps_the_time_on_cards_and_detail(self):
+        session = make_session("a-very-long-project-name / a-long-branch-name")
+        session.update(name="", goal="word " * 30)
+        app = make_app(session)
+        clock = sessions.clock(session["updated"])
+        card = next(line for line in screen_text(app, 40) if "WORK" in line)
+        self.assertTrue(card.endswith(clock) and len(card) < 40, card)
+        app.handle("\n")
+        top = screen_text(app, 80)[0]
+        self.assertTrue(top.endswith(f"updated {clock}") and len(top) < 80, top)
+
+
+class FakeWindow:
+    """Give the keys one by one, then raise as curses does when no key comes before the timeout."""
+
+    def __init__(self, keys):
+        self.keys, self.timeouts = list(keys), []
+
+    def timeout(self, milliseconds):
+        self.timeouts.append(milliseconds)
+
+    def get_wch(self):
+        if not self.keys:
+            raise sessions_tui.curses.error
+        return self.keys.pop(0)
+
+
+class ResponseTest(unittest.TestCase):
+    def test_read_keys_takes_a_burst_for_one_draw(self):
+        window = FakeWindow("jjj")
+        self.assertEqual(sessions_tui.read_keys(window), ["j", "j", "j"])
+        self.assertEqual(window.timeouts, [sessions_tui.REFRESH_MS, 0, 0, 0])
+        self.assertEqual(sessions_tui.read_keys(FakeWindow("")), [])
+
+    def test_only_a_change_of_the_list_asks_for_a_reload(self):
+        app = make_app(*SESSIONS)
+        for key in ("j", "l", "t", "m"):
+            app.handle(key)
+        self.assertEqual(app.list_settings(), app.loaded_with)
+        for key in "/te":
+            app.handle(key)
+        self.assertNotEqual(app.list_settings(), app.loaded_with)
+
+    def test_draws_parse_each_row_time_once(self):
+        app = make_app(*SESSIONS, history_session(), seen_ago=300)
+        app.handle("l")
+        sessions.parse_time.cache_clear()
+        with mock.patch.object(time, "strptime", wraps=time.strptime) as parses:
+            for _ in range(3):
+                screen_text(app, 120)
+        times = {row[0] for session in app.every for row in session["rows"]}
+        self.assertLessEqual(parses.call_count, len(times))
+
+
+if __name__ == "__main__":
+    unittest.main()
