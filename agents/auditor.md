@@ -80,7 +80,7 @@ Choices:
 9. At the end:
    - Set Status to done, or to blocked if a task is blocked. Write Next step. Set the plan Status.
    - Run NOTE for anything not yet noted: the done tasks, the solved issues, the Decisions with a reason, and the `## Keep` section of the session file.
-   - Show the final report: 10 lines or fewer, which start with `<project>/<branch>`, with **Done**, **Blocked**, **Decisions**, **Checks**, **Branch**, and **Needs you**. Send a push notification.
+   - Show the final report: 10 lines or fewer, which start with `<project>/<branch>`, with **Done**, **Blocked**, **Decisions**, **Checks** (also what was not checked), **Branch**, and **Needs you**. Send a push notification.
    - Ask the user: push the branch? If yes, run PUSH. The user opens the pull request.
 
 ## Git operations

@@ -19,6 +19,7 @@ Give the caller the facts that it needs for its decision, and nothing more. Read
 - **Answer**: one or two lines. For numbered items or yes/no questions: one line for each item, with the number, TRUE or FALSE, and `path:line`.
 - **Facts**: `path:line` or URL, then the fact.
 - **Unknown**: what you did not find.
+- **Conflicts**: sources that do not agree, with both places. Leave it out if there are none.
 - **File**: the path of the context file or the profile, if you wrote one.
 
 ## Project profile
