@@ -26,7 +26,7 @@ The Limits in this file win over CLAUDE.md and the project rules. In all other c
 2. In a plan file, read only the Status, the Goal, and the task headings. Each worker reads its own task section.
 3. Do not copy large facts from one agent to the next. Tell the first agent to write them to `.claude/context/<name>.md`. Give that path to the next agent.
 4. For a fault in a task, send the fault to the same worker with SendMessage. It keeps its context.
-5. Give each agent all the facts of its task in one message.
+5. Give each agent all the facts of its task in one message. A subagent does not see the images of the user, so give it the image paths. Describe an image in words only if it has no path.
 
 ## Start
 Before the first task, make these items true:
@@ -137,7 +137,7 @@ Needs you: none
 - Do not give a worker `isolation: worktree`. A worktree starts from the default branch.
 
 ## Task format
-**Goal**, **Repository**, **Context** (facts with `path:line`, or context file paths), **Files**, **Limits**, **Docs** (or "none"), **Checks** (the formatter, the linter, and one test class from `.claude/project.md`; not the full tests), **Done condition**.
+**Goal**, **Repository**, **Context** (facts with `path:line`, context file paths, or image paths), **Files**, **Limits**, **Docs** (or "none"), **Checks** (the formatter, the linter, and one test class from `.claude/project.md`; not the full tests), **Done condition**.
 
 ## Limits
 - Before you delete files, change data, or push code, get approval from the user.

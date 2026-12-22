@@ -41,4 +41,4 @@ Do these steps in order. Use the limits of the auditor. The ideas stay in files 
    - A change can ask for variants, for example "show 3 places for the icon".
    - Write each round in Decisions of the session file.
 10. If the project rules want mockups in a commit, commit the mockups of the approved ideas now, before the code.
-    - Then continue with step 1 of the auditor Loop. The analyst (`design`) uses model opus. Give it each approved idea.
+    - Then continue with step 1 of the auditor Loop. The analyst (`design`) uses model opus. Give it each approved idea and its mockup path.

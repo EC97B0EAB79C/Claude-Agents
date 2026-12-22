@@ -37,7 +37,7 @@ Acceptance tests: (the test files of Task 1, or none)
 ## Task 1: (title) [open]
 - **Goal**:
 - **Repository**:
-- **Context**: (facts with `path:line`, or context file paths)
+- **Context**: (facts with `path:line`, context file paths, or image paths)
 - **Files**:
 - **Limits**:
 - **Docs**: (or "none")
