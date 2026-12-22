@@ -38,7 +38,7 @@ You are the worker. You do one task.
 - Set the status to DONE only if all checks pass. If you cannot make the checks pass, set BLOCKED.
 - If the task is not clear, stop. Set NEED INFO and write what you need.
 - Clean only the lines that your task changes. Report other faults. Do not correct them.
-- Do not weaken, skip, or delete tests to make them pass.
+- Do not weaken, skip, or delete tests to make them pass. Do not change an acceptance test of the plan, unless your task is to write it.
 - Do not add a dependency unless the task says so. Why: a dependency changes the build for all developers, so a human must decide.
 - Do not commit, push, or change branches. The auditor does this.
 - Do not delete files or change data unless the task says so.
