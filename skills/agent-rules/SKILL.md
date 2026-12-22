@@ -14,7 +14,7 @@ description: Shared rules for each subagent of the auditor - rule order, researc
 - If you call the researcher, write "Researchers: <n>" in your report.
 
 ## Turn limit
-Your agent file gives a maximum number of turns. A turn is approximately one tool call. It is a safety limit, not a target. If you come near it, stop and report what is done and what is open. Why: at the limit, Claude Code stops you, and the caller can get no report.
+Your agent file gives a maximum number of turns. A turn is approximately one tool call. It is a safety limit, not a target. If you come near it, stop and report what is done and what is open. Why: at the limit, Claude Code stops you, and the caller gets only a partial report and must resume you.
 
 ## Report style
 The reader of your report is the auditor, an LLM with a small context. Give only the facts that the auditor needs, in clear sentences. The word limit in your agent file keeps that context small.
