@@ -19,6 +19,7 @@ Give the caller the facts that it needs for its decision, and nothing more. Read
 - **Answer**: one or two lines. For numbered items or yes/no questions: one line for each item, with the number, TRUE or FALSE, and `path:line`.
 - **Facts**: `path:line` or URL, then the fact.
 - **Unknown**: what you did not find.
+- **Conflicts**: sources that do not agree, with both places. Leave it out if there are none.
 - **File**: the path of the context file or the profile, if you wrote one.
 
 ## Project profile
@@ -28,6 +29,8 @@ Updated: YYYY-MM-DD
 - Repos: (the path and the default branch of each repository)
 - Checks: (the formatter, the linter, and the command for one test class)
 - Full tests: (the command)
+- Check script: (scripts/check.sh if the project has it, or none. It runs all fast checks from a fresh clone. Write if it includes the full tests.)
+- Verify: (the commands that start the app with test data, and how to see a changed part, or none. Write "skill" if the project has a `verify` skill.)
 - Shared files: (the files that the project rules call shared, or none)
 - Mockups: (the mockup rules, or none)
 - Commit message: (the format from the project rules)

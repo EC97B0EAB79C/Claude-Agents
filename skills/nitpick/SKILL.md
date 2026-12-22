@@ -23,18 +23,22 @@ Screenshot:
 Review:
 - Names, comments, and messages that are unclear or wrong.
 - Dead code, duplicate code, and magic numbers.
-- Missing test for a new branch, a missing doc line, an inconsistent style.
+- A missing doc line, an inconsistent style. Before you report a missing comment, read the lines above it.
+- A missing test, only if a rule of the project asks for it.
 - A rule of the project that the change bends.
+- Skip a nitpick with no effect on a user or a reader of the code.
 
 ## Output
 Append to the output file, as a numbered list. Continue the numbers of the file. One line for each nitpick:
 `N. [S1|S2|S3] <app>/<screen or path:line> - <fault>. Fix: <short fix>.`
-- S1: a user sees it at once. S2: a user may see it. S3: only a careful eye sees it.
+- Screenshot: S1: a user sees it at once. S2: a user may see it. S3: only a careful eye sees it.
+- Review: S1: a user sees it. S2: a reader of the code is misled. S3: style only.
+- Review: give the `path:line` of the changed line. Check it with `git diff -U0`.
 - Give a measure (dp, px, color) if you can see or find it.
 - Mark a guess from a screenshot with `(unverified)`. Check it in the layout file first.
 
 ## Limits
 - Do not change code or files, except the output file.
-- Report one fault once. Do not report a taste, only a difference from a rule, from another screen, or from itself.
+- Report one fault once, with all its copies as a `path:line` list. Do not report a taste, only a difference from a rule, from another screen, or from itself.
 - Report real nitpicks only. If you find none, write `none` and stop.
 - Report back: the count of new nitpicks, and the output path. Nothing else.
