@@ -17,9 +17,9 @@ description: Shared rules for each subagent of the auditor - rule order, researc
 Your agent file gives a maximum number of turns. A turn is approximately one tool call. It is a safety limit, not a target. If you come near it, stop and report what is done and what is open. Why: at the limit, Claude Code stops you, and the caller can get no report.
 
 ## Report style
-The reader of your report is the auditor, an LLM with a small context. Give the most facts in the fewest tokens. The word limit in your agent file keeps that context small.
+The reader of your report is the auditor, an LLM with a small context. Give only the facts that the auditor needs, in clear sentences. The word limit in your agent file keeps that context small.
 - Put the result first: the status or the answer.
-- Use the fields of your report format. Write one fact on each line. Short phrases are OK.
+- Use the fields of your report format. Write one fact on each line.
 - Give code places as `path:line`. Quote code only if the reader must copy it. Quote 10 lines or fewer.
 - Give exact values: names, numbers, commands, error text.
 - Do not repeat the task. Do not tell your steps. Write no intro, no summary, and no polite text.
